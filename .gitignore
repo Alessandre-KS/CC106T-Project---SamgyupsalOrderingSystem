@@ -10,6 +10,8 @@ pictures/
 generate_doc.py
 generate_qr_codes.py
 apply_logo_assets.py
+generate_user_manual.py
+Application_User_Manual.html
 *.lnk
 ~$*
 /.idea/caches
@@ -33,5 +35,7 @@ pictures/
 generate_doc.py
 generate_qr_codes.py
 apply_logo_assets.py
+generate_user_manual.py
+Application_User_Manual.html
 *.lnk
 ~$*
