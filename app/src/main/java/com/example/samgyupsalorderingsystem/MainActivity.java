@@ -1,3 +1,11 @@
+/*
+ * Project: Samgyupsal Ordering System
+ * Package: com.example.samgyupsalorderingsystem
+ * Course: CC106 Application Development & Emerging Technologies
+ * Description: Main entry point for customer table selection, QR scanning, and staff/admin login.
+ * Author: Maew
+ */
+
 package com.example.samgyupsalorderingsystem;
 
 import android.content.Intent;
@@ -20,28 +28,51 @@ import com.google.android.material.button.MaterialButtonToggleGroup;
 import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
-import com.journeyapps.barcodescanner.CaptureActivity;
 import com.journeyapps.barcodescanner.ScanContract;
 import com.journeyapps.barcodescanner.ScanOptions;
 
+/**
+ * Main Activity handling role switching, customer table selection,
+ * QR code camera scanning, and staff/admin login authentication.
+ * 
+ * @author Maew
+ */
 public class MainActivity extends AppCompatActivity {
 
-    private MaterialCardView layoutCustomer;
-    private MaterialCardView layoutStaffAdmin;
-    private TextInputLayout tilTableCode;
-    private TextInputEditText etTableCode;
-    private TextInputLayout tilHeadCount;
-    private TextInputEditText etHeadCount;
-    private TextInputLayout tilId;
-    private TextInputEditText etId;
-    private TextInputLayout tilPasskey;
-    private TextInputEditText etPasskey;
-    private MaterialButton chipTable1;
-    private MaterialButton chipTable2;
-    private MaterialButton chipTable3;
-    private MaterialButton btnProceedMenu;
+    // ==============================================================================
+    // UI VIEW REFERENCES AND STATE ATTRIBUTES
+    // ==============================================================================
 
-    // QR Code scanner launcher using ZXing ScanContract
+    // CONTAINER CARDS FOR ROLE PANELS
+    private MaterialCardView layoutCustomer;      // CUSTOMER ORDERING SECTION CARD
+    private MaterialCardView layoutStaffAdmin;     // STAFF & ADMIN LOGIN SECTION CARD
+
+    // CUSTOMER TABLE INPUT FIELDS
+    private TextInputLayout tilTableCode;          // TABLE CODE INPUT LAYOUT
+    private TextInputEditText etTableCode;        // TABLE CODE EDIT TEXT
+    private TextInputLayout tilHeadCount;          // DINER HEADCOUNT INPUT LAYOUT
+    private TextInputEditText etHeadCount;        // DINER HEADCOUNT EDIT TEXT
+
+    // STAFF / ADMIN LOGIN INPUT FIELDS
+    private TextInputLayout tilId;                 // USERNAME / ID INPUT LAYOUT
+    private TextInputEditText etId;               // USERNAME / ID EDIT TEXT
+    private TextInputLayout tilPasskey;            // PASSKEY / PASSWORD INPUT LAYOUT
+    private TextInputEditText etPasskey;          // PASSKEY / PASSWORD EDIT TEXT
+
+    // QUICK TABLE SHORTCUT CHIPS & PROCEED BUTTON
+    private MaterialButton chipTable1;             // QUICK CHIP FOR TABLE 1
+    private MaterialButton chipTable2;             // QUICK CHIP FOR TABLE 2
+    private MaterialButton chipTable3;             // QUICK CHIP FOR TABLE 3
+    private MaterialButton btnProceedMenu;         // BUTTON TO PROCEED TO ORDERING
+
+    // TRACK OCCUPIED TABLES SYNCED FROM BACKEND
+    private java.util.Set<String> currentOccupiedSet;
+
+    // ==============================================================================
+    // QR CODE SCANNER ACTIVITY RESULT CONTRACT
+    // ==============================================================================
+
+    // QR SCANNER LAUNCHER USING ZXING SCAN CONTRACT IN PORTRAIT MODE
     private final ActivityResultLauncher<ScanOptions> qrLauncher = registerForActivityResult(
             new ScanContract(),
             result -> {
@@ -56,89 +87,62 @@ public class MainActivity extends AppCompatActivity {
             }
     );
 
+    // ==============================================================================
+    // ACTIVITY LIFECYCLE METHODS
+    // ==============================================================================
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        
+        // ENABLE MODERN EDGE-TO-EDGE DISPLAY
         EdgeToEdge.enable(this);
         setContentView(R.layout.activity_main);
 
+        // CONFIGURE SYSTEM WINDOW BAR INSETS (STATUS & NAVIGATION PADDING)
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main), (v, insets) -> {
             Insets systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
             v.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom);
             return insets;
         });
 
+        // CONFIGURE LIGHT THEME STATUS AND NAVIGATION BAR ICONS
         WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
         if (controller != null) {
             controller.setAppearanceLightStatusBars(true);
             controller.setAppearanceLightNavigationBars(true);
         }
 
+        // INITIALIZE ALL UI VIEWS AND EVENT LISTENERS
         initViews();
         setupRoleToggle();
         setupCustomerFlow();
         setupStaffAdminFlow();
     }
 
-    private java.util.Set<String> currentOccupiedSet;
-
     @Override
     protected void onResume() {
         super.onResume();
+        
+        // SYNC LATEST PRICING AND AUTH CREDENTIALS FROM SERVER
         BackendSyncManager.getInstance().syncPricing(null);
         BackendSyncManager.getInstance().syncAuth(null);
+        
+        // SYNC ACTIVE ORDERS AND REFRESH OCCUPIED TABLE BADGES
         BackendSyncManager.getInstance().syncOrders(this::refreshOccupiedTables);
     }
 
-    private void refreshOccupiedTables() {
-        BackendSyncManager.getInstance().getOccupiedTables(occupiedSet -> {
-            this.currentOccupiedSet = occupiedSet;
-            updateAllChips();
-        });
-    }
+    // ==============================================================================
+    // UI INITIALIZATION AND BINDING
+    // ==============================================================================
 
-    private void updateAllChips() {
-        String currentCode = etTableCode != null && etTableCode.getText() != null
-                ? etTableCode.getText().toString().trim() : "";
-        String formatted = AuthManager.formatTableCode(currentCode);
-
-        updateChip(chipTable1, "Table 1", formatted, currentOccupiedSet);
-        updateChip(chipTable2, "Table 2", formatted, currentOccupiedSet);
-        updateChip(chipTable3, "Table 3", formatted, currentOccupiedSet);
-    }
-
-    private void updateChip(MaterialButton chip, String tableCode, String selectedFormatted, java.util.Set<String> occupiedSet) {
-        if (chip == null) return;
-        boolean isOccupied = occupiedSet != null && occupiedSet.contains(tableCode.toUpperCase(java.util.Locale.US));
-        boolean isSelected = tableCode.equalsIgnoreCase(selectedFormatted);
-
-        String text = isOccupied ? tableCode + " (Occupied)" : tableCode;
-        chip.setText(text);
-
-        if (isSelected) {
-            chip.setBackgroundTintList(android.content.res.ColorStateList.valueOf(getColor(R.color.primary)));
-            chip.setTextColor(getColor(R.color.on_primary));
-            chip.setStrokeColor(android.content.res.ColorStateList.valueOf(getColor(R.color.primary)));
-        } else {
-            chip.setBackgroundTintList(android.content.res.ColorStateList.valueOf(android.graphics.Color.TRANSPARENT));
-            chip.setTextColor(getColor(isOccupied ? R.color.primary : R.color.text_main));
-            chip.setStrokeColor(android.content.res.ColorStateList.valueOf(getColor(isOccupied ? R.color.primary : R.color.divider_color)));
-        }
-    }
-
-    private void selectQuickTable(String tableCode) {
-        etTableCode.setText(tableCode);
-        if (etTableCode.getText() != null) {
-            etTableCode.setSelection(etTableCode.getText().length());
-        }
-        tilTableCode.setError(null);
-        updateAllChips();
-    }
-
+    // TO INITIALIZE ALL COMPONENT REFERENCES FROM XML LAYOUT
     private void initViews() {
+        // BIND ROLE SECTION CARDS
         layoutCustomer = findViewById(R.id.layoutCustomer);
         layoutStaffAdmin = findViewById(R.id.layoutStaffAdmin);
 
+        // BIND TABLE CODE INPUT WITH DYNAMIC TEXT LISTENER
         tilTableCode = findViewById(R.id.tilTableCode);
         etTableCode = findViewById(R.id.etTableCode);
         if (etTableCode != null) {
@@ -156,15 +160,15 @@ public class MainActivity extends AppCompatActivity {
             });
         }
 
+        // BIND HEADCOUNT AND CREDENTIAL INPUTS
         tilHeadCount = findViewById(R.id.tilHeadCount);
         etHeadCount = findViewById(R.id.etHeadCount);
-
         tilId = findViewById(R.id.tilId);
         etId = findViewById(R.id.etId);
-
         tilPasskey = findViewById(R.id.tilPasskey);
         etPasskey = findViewById(R.id.etPasskey);
 
+        // DISPLAY APP VERSION FROM PACKAGE MANAGER
         TextView tvAppVersion = findViewById(R.id.tvAppVersion);
         if (tvAppVersion != null) {
             try {
@@ -176,6 +180,11 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    // ==============================================================================
+    // ROLE SELECTION TOGGLE (CUSTOMER VS STAFF / ADMIN)
+    // ==============================================================================
+
+    // TO CONFIGURE TOGGLE BUTTON BETWEEN CUSTOMER AND STAFF/ADMIN MODES
     private void setupRoleToggle() {
         MaterialButtonToggleGroup toggleGroup = findViewById(R.id.toggleRoleGroup);
         toggleGroup.check(R.id.btnTabCustomer);
@@ -183,24 +192,32 @@ public class MainActivity extends AppCompatActivity {
         toggleGroup.addOnButtonCheckedListener((group, checkedId, isChecked) -> {
             if (!isChecked) return;
 
+            // SHOW CUSTOMER ORDERING INTERFACE
             if (checkedId == R.id.btnTabCustomer) {
                 layoutCustomer.setVisibility(View.VISIBLE);
                 layoutStaffAdmin.setVisibility(View.GONE);
                 refreshOccupiedTables();
-            } else if (checkedId == R.id.btnTabStaffAdmin) {
+            } 
+            // SHOW STAFF & ADMIN CREDENTIAL LOGIN INTERFACE
+            else if (checkedId == R.id.btnTabStaffAdmin) {
                 layoutCustomer.setVisibility(View.GONE);
                 layoutStaffAdmin.setVisibility(View.VISIBLE);
             }
         });
     }
 
+    // ==============================================================================
+    // CUSTOMER TABLE SELECTION & QR SCANNING WORKFLOW
+    // ==============================================================================
+
+    // TO SETUP CLICK LISTENERS FOR SCANNER LAUNCH, DEMO CHIPS, AND MANUAL ENTRY
     private void setupCustomerFlow() {
-        // Launch camera scanner on card or button tap
+        // CONFIGURE QR SCANNER LAUNCH TRIGGERS
         View.OnClickListener scanListener = v -> launchScanner();
         findViewById(R.id.cardScannerLaunch).setOnClickListener(scanListener);
         findViewById(R.id.btnLaunchScanner).setOnClickListener(scanListener);
 
-        // Quick demo table buttons
+        // CONFIGURE QUICK DEMO TABLE SHORTCUT BUTTONS
         chipTable1 = findViewById(R.id.chipTable1);
         chipTable2 = findViewById(R.id.chipTable2);
         chipTable3 = findViewById(R.id.chipTable3);
@@ -209,7 +226,7 @@ public class MainActivity extends AppCompatActivity {
         chipTable2.setOnClickListener(v -> selectQuickTable("Table 2"));
         chipTable3.setOnClickListener(v -> selectQuickTable("Table 3"));
 
-        // Manual table code submit
+        // CONFIGURE PROCEED BUTTON FOR MANUAL TABLE ENTRY
         btnProceedMenu = findViewById(R.id.btnProceedMenu);
         btnProceedMenu.setOnClickListener(v -> {
             String code = etTableCode.getText() != null ? etTableCode.getText().toString().trim() : "";
@@ -222,6 +239,7 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
+    // TO LAUNCH ZXING BARCODE SCANNER IN PORTRAIT ORIENTATION
     private void launchScanner() {
         ScanOptions options = new ScanOptions();
         options.setPrompt("Scan Table QR Code");
@@ -231,6 +249,70 @@ public class MainActivity extends AppCompatActivity {
         qrLauncher.launch(options);
     }
 
+    // TO SELECT A DEMO TABLE CHIP SHORTCUT
+    private void selectQuickTable(String tableCode) {
+        etTableCode.setText(tableCode);
+        if (etTableCode.getText() != null) {
+            etTableCode.setSelection(etTableCode.getText().length());
+        }
+        tilTableCode.setError(null);
+        updateAllChips();
+    }
+
+    // ==============================================================================
+    // TABLE OCCUPANCY STATUS AND CHIP HIGHLIGHTING
+    // ==============================================================================
+
+    // TO QUERY BACKEND FOR CURRENT OCCUPIED TABLES LIST
+    private void refreshOccupiedTables() {
+        BackendSyncManager.getInstance().getOccupiedTables(occupiedSet -> {
+            this.currentOccupiedSet = occupiedSet;
+            updateAllChips();
+        });
+    }
+
+    // TO UPDATE ALL THREE DEMO TABLE CHIPS STYLING
+    private void updateAllChips() {
+        String currentCode = etTableCode != null && etTableCode.getText() != null
+                ? etTableCode.getText().toString().trim() : "";
+        String formatted = AuthManager.formatTableCode(currentCode);
+
+        updateChip(chipTable1, "Table 1", formatted, currentOccupiedSet);
+        updateChip(chipTable2, "Table 2", formatted, currentOccupiedSet);
+        updateChip(chipTable3, "Table 3", formatted, currentOccupiedSet);
+    }
+
+    // TO UPDATE INDIVIDUAL CHIP VISUAL APPEARANCE BASED ON OCCUPANCY AND SELECTION
+    private void updateChip(MaterialButton chip, String tableCode, String selectedFormatted, java.util.Set<String> occupiedSet) {
+        if (chip == null) return;
+        boolean isOccupied = occupiedSet != null && occupiedSet.contains(tableCode.toUpperCase(java.util.Locale.US));
+        boolean isSelected = tableCode.equalsIgnoreCase(selectedFormatted);
+
+        // SET CHIP LABEL
+        String text = isOccupied ? tableCode + " (Occupied)" : tableCode;
+        chip.setText(text);
+
+        // APPLY SELECTED HIGHLIGHT OR OUTLINE STYLING
+        if (isSelected) {
+            chip.setBackgroundTintList(android.content.res.ColorStateList.valueOf(getColor(R.color.primary)));
+            chip.setTextColor(getColor(R.color.on_primary));
+            chip.setStrokeColor(android.content.res.ColorStateList.valueOf(getColor(R.color.primary)));
+        } else {
+            chip.setBackgroundTintList(android.content.res.ColorStateList.valueOf(android.graphics.Color.TRANSPARENT));
+            chip.setTextColor(getColor(isOccupied ? R.color.primary : R.color.text_main));
+            chip.setStrokeColor(android.content.res.ColorStateList.valueOf(getColor(isOccupied ? R.color.primary : R.color.divider_color)));
+        }
+    }
+
+    // ==============================================================================
+    // TABLE VALIDATION & NAVIGATION DISPATCH
+    // ==============================================================================
+
+    /**
+     * TO VALIDATE TABLE CODE FORMAT AND CHECK OCCUPANCY STATUS BEFORE PROCEEDING
+     * 
+     * @param rawTableCode Raw user input or scanned QR string
+     */
     private void validateAndProceed(String rawTableCode) {
         String formatted = AuthManager.formatTableCode(rawTableCode);
         if (formatted == null || formatted.trim().isEmpty()) {
@@ -241,9 +323,11 @@ public class MainActivity extends AppCompatActivity {
         tilTableCode.setError(null);
         if (btnProceedMenu != null) btnProceedMenu.setEnabled(false);
 
+        // CHECK OCCUPANCY STATUS ON SERVER
         BackendSyncManager.getInstance().checkTableOccupied(formatted, isOccupied -> {
             if (btnProceedMenu != null) btnProceedMenu.setEnabled(true);
             if (isOccupied) {
+                // TABLE HAS ACTIVE SESSION: PROMPT USER TO RESUME OR SWITCH
                 tilTableCode.setError(formatted + " is currently occupied!");
                 new androidx.appcompat.app.AlertDialog.Builder(this)
                         .setTitle("Table Occupied • " + formatted)
@@ -256,11 +340,13 @@ public class MainActivity extends AppCompatActivity {
                         })
                         .show();
             } else {
+                // FRESH TABLE: PROCEED TO PACKAGE SET SELECTION
                 navigateToMenu(formatted);
             }
         });
     }
 
+    // TO RESUME AN EXISTING DINING SESSION FOR AN OCCUPIED TABLE
     private void resumeTableSession(String formatted) {
         if (btnProceedMenu != null) btnProceedMenu.setEnabled(false);
         BackendSyncManager.getInstance().syncOrders(() -> {
@@ -276,6 +362,8 @@ public class MainActivity extends AppCompatActivity {
                     headCount = Math.max(1, Integer.parseInt(etHeadCount.getText().toString().trim()));
                 } catch (NumberFormatException ignored) {}
             }
+
+            // NAVIGATE DIRECTLY TO MENU ACTIVITY WITH ACTIVE SESSION FLAGS
             Intent intent = new Intent(this, MenuActivity.class);
             intent.putExtra(MenuActivity.EXTRA_TABLE_CODE, formatted);
             intent.putExtra(MenuActivity.EXTRA_HEAD_COUNT, headCount);
@@ -285,25 +373,31 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
+    // TO START A BRAND NEW DINING SESSION (OPENS SET SELECTION)
     private void navigateToMenu(String formatted) {
         int pax = 2;
         if (etHeadCount != null && etHeadCount.getText() != null) {
             try {
                 pax = Math.max(1, Integer.parseInt(etHeadCount.getText().toString().trim()));
-            } catch (NumberFormatException ignored) {
-            }
+            } catch (NumberFormatException ignored) {}
         }
 
-        // Clean slate for new dining party
+        // RESET TIMER AND SESSION FOR BRAND NEW DINING PARTY
         TableTimerManager.getInstance().resetTable(formatted);
         BackendSyncManager.getInstance().resetTableSession(formatted, null);
 
+        // LAUNCH SET SELECTION ACTIVITY
         Intent intent = new Intent(this, SetSelectionActivity.class);
         intent.putExtra(SetSelectionActivity.EXTRA_TABLE_CODE, formatted);
         intent.putExtra(SetSelectionActivity.EXTRA_HEAD_COUNT, pax);
         startActivity(intent);
     }
 
+    // ==============================================================================
+    // STAFF & ADMIN LOGIN AUTHENTICATION WORKFLOW
+    // ==============================================================================
+
+    // TO CONFIGURE STAFF AND ADMIN AUTHENTICATION SUBMISSION
     private void setupStaffAdminFlow() {
         MaterialButton btnLogin = findViewById(R.id.btnLogin);
         btnLogin.setOnClickListener(v -> {
@@ -313,6 +407,7 @@ public class MainActivity extends AppCompatActivity {
             tilId.setError(null);
             tilPasskey.setError(null);
 
+            // VALIDATE NON-EMPTY CREDENTIAL INPUTS
             if (id.isEmpty()) {
                 tilId.setError("Please enter ID");
                 return;
@@ -322,6 +417,7 @@ public class MainActivity extends AppCompatActivity {
                 return;
             }
 
+            // VERIFY CREDENTIALS VIA AUTH MANAGER
             String role = AuthManager.authenticate(id, passkey);
             if (AuthManager.ROLE_STAFF.equals(role)) {
                 Toast.makeText(this, "Staff sign-in successful!", Toast.LENGTH_SHORT).show();

@@ -1,3 +1,11 @@
+/*
+ * Project: Samgyupsal Ordering System
+ * Package: com.example.samgyupsalorderingsystem
+ * Course: CC106 Application Development & Emerging Technologies
+ * Description: Main ordering menu screen displaying meat cuts, sides, dining timer HUD, and checkout.
+ * Author: Maew
+ */
+
 package com.example.samgyupsalorderingsystem;
 
 import android.content.Intent;
@@ -25,43 +33,66 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * Menu Activity displaying the interactive food menu, real-time dining timer countdown,
+ * item quantity steppers, order submission to the kitchen, staff calling, and checkout billing.
+ * 
+ * @author Maew
+ */
 public class MenuActivity extends AppCompatActivity {
 
-    public static final String EXTRA_TABLE_CODE = "EXTRA_TABLE_CODE";
-    public static final String EXTRA_SET_MEAL = "EXTRA_SET_MEAL";
-    public static final String EXTRA_HAS_ORDERED = "EXTRA_HAS_ORDERED";
-    public static final String EXTRA_HEAD_COUNT = "EXTRA_HEAD_COUNT";
+    // ==============================================================================
+    // INTENT EXTRAS CONSTANTS
+    // ==============================================================================
+    public static final String EXTRA_TABLE_CODE = "EXTRA_TABLE_CODE";     // TABLE CODE IDENTIFIER
+    public static final String EXTRA_SET_MEAL = "EXTRA_SET_MEAL";         // SELECTED PACKAGE TIER
+    public static final String EXTRA_HAS_ORDERED = "EXTRA_HAS_ORDERED";   // ACTIVE SESSION FLAG
+    public static final String EXTRA_HEAD_COUNT = "EXTRA_HEAD_COUNT";     // NUMBER OF GUESTS
 
-    private String tableCode;
-    private int headCount = 2;
-    private SetMeal currentSet;
-    private boolean hasOrdered = false;
+    // ==============================================================================
+    // TABLE AND SESSION STATE ATTRIBUTES
+    // ==============================================================================
+    private String tableCode;                    // ASSIGNED TABLE (e.g. "Table 1")
+    private int headCount = 2;                   // NUMBER OF DINERS AT TABLE
+    private SetMeal currentSet;                  // ACTIVE PACKAGE MEAL (SET A, B, OR C)
+    private boolean hasOrdered = false;          // TRUE IF AT LEAST ONE ORDER PLACED
 
-    // 1-Hour Dining Timer Views
-    private TextView tvTimerIcon;
-    private TextView tvTimerTitle;
-    private TextView tvTimerSubtitle;
-    private TextView tvTimerCountdown;
+    // ==============================================================================
+    // 1-HOUR DINING TIMER HUD VIEWS & HANDLERS
+    // ==============================================================================
+    private TextView tvTimerIcon;                // TIMER STATUS ICON (● OR ⏳)
+    private TextView tvTimerTitle;               // TIMER STATUS TITLE
+    private TextView tvTimerSubtitle;            // TIMER HELPER TEXT
+    private TextView tvTimerCountdown;           // REMAINING TIME FORMATTED (MM:SS)
 
-    private Handler timerHandler;
-    private Runnable timerRunnable;
+    private Handler timerHandler;                // UI THREAD HANDLER FOR TIMER TICK
+    private Runnable timerRunnable;              // RUNNABLE LOOP UPDATING TIMER EVERY SECOND
 
-    // Itemized cart mapping item name to quantity
-    private final Map<String, Integer> cart = new LinkedHashMap<>();
-    private final List<TextView> qtyViews = new ArrayList<>();
+    // ==============================================================================
+    // ITEM CART & ORDER ACCUMULATOR
+    // ==============================================================================
+    private final Map<String, Integer> cart = new LinkedHashMap<>(); // ITEM NAME -> ORDER QUANTITY
+    private final List<TextView> qtyViews = new ArrayList<>();       // ALL QUANTITY TEXT LABELS
 
-    private TextView tvOrderCount;
-    private TextView tvOrderPreview;
+    private TextView tvOrderCount;               // TOTAL ORDER ITEMS ACCUMULATOR
+    private TextView tvOrderPreview;             // ORDER ITEMS SUMMARY LIST
 
-    private AlertDialog waitingCheckoutDialog;
-    private boolean checkoutCompleted = false;
+    private AlertDialog waitingCheckoutDialog;  // MODAL SHOWN WHILE WAITING FOR FLOOR CHECKOUT
+    private boolean checkoutCompleted = false;  // PREVENTS REPEATED CHECKOUT NOTIFICATIONS
+
+    // ==============================================================================
+    // ACTIVITY LIFECYCLE METHODS
+    // ==============================================================================
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        
+        // ENABLE MODERN EDGE-TO-EDGE DISPLAY
         EdgeToEdge.enable(this);
         setContentView(R.layout.activity_menu);
 
+        // SETUP WINDOW PADDING AND INSETS
         View menuRoot = findViewById(R.id.menuRoot);
         View menuHeaderContent = findViewById(R.id.menuHeaderContent);
         View menuBottomContent = findViewById(R.id.menuBottomContent);
@@ -87,12 +118,39 @@ public class MenuActivity extends AppCompatActivity {
             return insets;
         });
 
+        // CONFIGURE STATUS BAR THEME
         WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
         if (controller != null) {
             controller.setAppearanceLightStatusBars(false);
             controller.setAppearanceLightNavigationBars(true);
         }
 
+        // EXTRACT INTENT PARAMETERS
+        extractIntentData();
+
+        // INITIALIZE ALL UI VIEWS AND CONTROLS
+        initViews();
+
+        // SETUP SYSTEM BACK BUTTON INTERCEPTION
+        setupBackPressHandling();
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        
+        // STOP TIMER BACKGROUND THREAD POLLING TO PREVENT MEMORY LEAKS
+        if (timerHandler != null && timerRunnable != null) {
+            timerHandler.removeCallbacks(timerRunnable);
+        }
+    }
+
+    // ==============================================================================
+    // INTENT DATA EXTRACTION
+    // ==============================================================================
+
+    // TO EXTRACT INTENT DATA PASSED FROM SET SELECTION OR MAIN ACTIVITY
+    private void extractIntentData() {
         tableCode = getIntent().getStringExtra(EXTRA_TABLE_CODE);
         if (tableCode == null || tableCode.trim().isEmpty()) {
             tableCode = "Table 1";
@@ -104,16 +162,21 @@ public class MenuActivity extends AppCompatActivity {
         String setMealStr = getIntent().getStringExtra(EXTRA_SET_MEAL);
         currentSet = SetMeal.fromString(setMealStr);
         hasOrdered = getIntent().getBooleanExtra(EXTRA_HAS_ORDERED, false);
+
+        // RESET TIMER AND SESSION IF THIS IS A BRAND NEW DINING VISIT
         if (!hasOrdered && !OrderRepository.getInstance().hasInitialOrder(tableCode)) {
             TableTimerManager.getInstance().resetTable(tableCode);
             BackendSyncManager.getInstance().resetTableSession(tableCode, null);
         }
-
-        initViews();
-        setupBackPressHandling();
     }
 
+    // ==============================================================================
+    // UI INITIALIZATION & MENU ITEM BINDING
+    // ==============================================================================
+
+    // TO INITIALIZE ALL UI COMPONENTS, ITEM STEPPERS, AND BUTTON ACTION LISTENERS
     private void initViews() {
+        // TABLE HEADER LABELS
         TextView tvTableNumber = findViewById(R.id.tvTableNumber);
         TextView tvSetMealBadge = findViewById(R.id.tvSetMealBadge);
         tvOrderCount = findViewById(R.id.tvOrderCount);
@@ -127,7 +190,7 @@ public class MenuActivity extends AppCompatActivity {
         tvTableNumber.setText(tableCode + " • " + headCount + " Pax");
         tvSetMealBadge.setText(currentSet.getCode() + " (₱" + currentSet.getPricePerPax() + "/pax) • " + currentSet.getTitle());
 
-        // 1-Hour Dining Timer Views
+        // 1-HOUR DINING TIMER HUD
         tvTimerIcon = findViewById(R.id.tvTimerIcon);
         tvTimerTitle = findViewById(R.id.tvTimerTitle);
         tvTimerSubtitle = findViewById(R.id.tvTimerSubtitle);
@@ -137,9 +200,10 @@ public class MenuActivity extends AppCompatActivity {
             btnExtendTimer.setOnClickListener(v -> showExtendTimeDialog());
         }
 
+        // START LIVE TIMER REFRESH LOOP
         startTimerUpdates();
 
-        // --- Meats ---
+        // BIND PORK MEAT ITEM CONTROLS (INCLUDED IN ALL SETS)
         setupItemControls(R.id.btnMinusNormalPork, R.id.btnPlusNormalPork, R.id.tvQtyNormalPork,
                 "Plain Pork Belly (Samgyupsal)", true, null);
 
@@ -149,7 +213,7 @@ public class MenuActivity extends AppCompatActivity {
         setupItemControls(R.id.btnMinusSweetPork, R.id.btnPlusSweetPork, R.id.tvQtySweetPork,
                 "Sweet Soy Marinated Pork", true, null);
 
-        // Beef items (Set C only)
+        // BIND PREMIUM BEEF ITEMS (SET C ONLY)
         TextView tvStatusPlainBeef = findViewById(R.id.tvStatusPlainBeef);
         TextView tvStatusBulgogiBeef = findViewById(R.id.tvStatusBulgogiBeef);
 
@@ -175,8 +239,7 @@ public class MenuActivity extends AppCompatActivity {
                     "Sweet Marinated Beef (Bulgogi)", false, "SET MEAL C");
         }
 
-        // --- Authentic PH Samgyupsal Side Dishes ---
-        // Customer can order ONLY lettuce or any desired combination!
+        // BIND AUTHENTIC SAMGYUPSAL SIDE DISHES (FREELY ORDERABLE)
         setupItemControls(R.id.btnMinusLettuce, R.id.btnPlusLettuce, R.id.tvQtyLettuce,
                 "Fresh Lettuce Basket (Sangchu)", true, null);
 
@@ -198,7 +261,7 @@ public class MenuActivity extends AppCompatActivity {
         setupItemControls(R.id.btnMinusSsamjang, R.id.btnPlusSsamjang, R.id.tvQtySsamjang,
                 "Ssamjang & Sesame Oil Dip", true, null);
 
-        // Cheese Dip (Sets B & C only)
+        // BIND CHEESE DIP (SETS B & C ONLY)
         TextView tvCheeseStatus = findViewById(R.id.tvCheeseStatus);
         if (currentSet.hasCheese()) {
             tvCheeseStatus.setText("Included in your " + currentSet.getCode() + " • Cheese dip");
@@ -212,7 +275,7 @@ public class MenuActivity extends AppCompatActivity {
                     "Cheese Dip", false, "SET MEAL B or C");
         }
 
-        // --- Bottom Order Actions ---
+        // CONFIGURE ORDER SUBMIT BUTTON
         btnSubmitOrder.setOnClickListener(v -> {
             if (cart.isEmpty()) {
                 Toast.makeText(this, "Please add items to your order first.", Toast.LENGTH_SHORT).show();
@@ -221,7 +284,7 @@ public class MenuActivity extends AppCompatActivity {
             }
         });
 
-        // Change Set button
+        // CONFIGURE CHANGE SET BUTTON
         btnChangeSet.setOnClickListener(v -> {
             Intent intent = new Intent(this, SetSelectionActivity.class);
             intent.putExtra(SetSelectionActivity.EXTRA_TABLE_CODE, tableCode);
@@ -232,15 +295,20 @@ public class MenuActivity extends AppCompatActivity {
             finish();
         });
 
-        // Call Staff button (FR-009)
+        // CONFIGURE CALL STAFF BUTTON (ASSISTANCE CALL)
         if (btnCallStaff != null) {
             btnCallStaff.setOnClickListener(v -> showCallStaffDialog());
         }
 
-        // Exit / Checkout Table
+        // CONFIGURE EXIT / CHECKOUT TABLE BUTTON
         btnExitMenu.setOnClickListener(v -> showExitOrCheckoutDialog());
     }
 
+    // ==============================================================================
+    // CART & ITEM QUANTITY MANAGEMENT
+    // ==============================================================================
+
+    // TO SETUP STEPPER BUTTONS (+ AND -) AND QUANTITY LABELS FOR A MENU ITEM
     private void setupItemControls(int minusBtnId, int plusBtnId, int qtyViewId,
                                    String itemName, boolean isAllowedInSet, String requiredSet) {
         MaterialButton btnMinus = findViewById(minusBtnId);
@@ -249,6 +317,7 @@ public class MenuActivity extends AppCompatActivity {
 
         qtyViews.add(tvQty);
 
+        // INCREMENT QUANTITY (OR PROMPT UPGRADE IF ITEM REQUIRES HIGHER TIER)
         btnPlus.setOnClickListener(v -> {
             if (!isAllowedInSet) {
                 promptUpgrade(itemName, requiredSet);
@@ -257,11 +326,13 @@ public class MenuActivity extends AppCompatActivity {
             }
         });
 
+        // DECREMENT QUANTITY
         btnMinus.setOnClickListener(v -> {
             updateQuantity(itemName, -1, tvQty);
         });
     }
 
+    // TO UPDATE CART MAP AND REFRESH QUANTITY TEXT VIEW
     private void updateQuantity(String itemName, int delta, TextView qtyView) {
         int current = cart.getOrDefault(itemName, 0);
         int newQty = Math.max(0, current + delta);
@@ -279,6 +350,7 @@ public class MenuActivity extends AppCompatActivity {
         updateBottomSummary();
     }
 
+    // TO UPDATE BOTTOM SUMMARY BAR WITH TOTAL ITEM COUNT AND PREVIEW LIST
     private void updateBottomSummary() {
         int totalItems = 0;
         StringBuilder preview = new StringBuilder();
@@ -297,7 +369,13 @@ public class MenuActivity extends AppCompatActivity {
         }
     }
 
+    // ==============================================================================
+    // KITCHEN ORDER CONFIRMATION & SUBMISSION
+    // ==============================================================================
+
+    // TO DISPLAY ORDER CONFIRMATION MODAL BEFORE SENDING TICKET TO KITCHEN
     private void showOrderConfirmation() {
+        // PREVENT NEW ORDERS IF 1-HOUR DINING TIME HAS EXPIRED
         if (TableTimerManager.getInstance().isExpired(tableCode)) {
             new AlertDialog.Builder(this)
                     .setTitle("1-Hour Dining Time Ended")
@@ -308,6 +386,7 @@ public class MenuActivity extends AppCompatActivity {
             return;
         }
 
+        // BUILD READABLE ITEMIZED LIST FOR MODAL
         StringBuilder orderList = new StringBuilder();
         for (Map.Entry<String, Integer> entry : cart.entrySet()) {
             orderList.append("• ").append(entry.getValue()).append("x ").append(entry.getKey()).append("\n");
@@ -323,18 +402,24 @@ public class MenuActivity extends AppCompatActivity {
                     boolean wasAddon = hasOrdered;
                     hasOrdered = true;
 
+                    // CONVERT CART ENTRIES TO STRING LIST
                     List<String> orderItemsList = new ArrayList<>();
                     for (Map.Entry<String, Integer> entry : cart.entrySet()) {
                         orderItemsList.add(entry.getValue() + "x " + entry.getKey());
                     }
+
+                    // CREATE ORDER IN LOCAL REPOSITORY AND SYNC TO BACKEND SERVER
                     BacksiteOrder newOrder = OrderRepository.getInstance().createOrder(
                             tableCode, headCount, currentSet.getCode(), orderItemsList, wasAddon);
                     BackendSyncManager.getInstance().sendOrder(newOrder, null);
 
+                    // DISPLAY SUCCESS TOAST
                     String toastMsg = wasAddon
                             ? "Add-on order sent to kitchen as a separate ticket for " + tableCode + " (" + headCount + " Pax)!"
                             : "Order sent to kitchen for " + tableCode + " (" + headCount + " Pax)!";
                     Toast.makeText(this, toastMsg, Toast.LENGTH_LONG).show();
+
+                    // RESET CART AND ZERO-OUT UI COUNTERS
                     cart.clear();
                     for (TextView tv : qtyViews) {
                         tv.setText("0");
@@ -345,49 +430,11 @@ public class MenuActivity extends AppCompatActivity {
                 .show();
     }
 
-    private void showExtendTimeDialog() {
-        String[] options = new String[] {
-                "+15 Minutes (+₱100)",
-                "+30 Minutes (+₱180)",
-                "+1 Hour (60 mins) (+₱300)"
-        };
-        long[] durations = new long[] {
-                15 * 60 * 1000L,
-                30 * 60 * 1000L,
-                60 * 60 * 1000L
-        };
-        int[] prices = new int[] { 100, 180, 300 };
+    // ==============================================================================
+    // 1-HOUR DINING TIMER HUD & EXTENSION MODAL
+    // ==============================================================================
 
-        new AlertDialog.Builder(this)
-                .setTitle("Extend Dining Time ⏱️")
-                .setItems(options, (dialog, which) -> {
-                    long addedMillis = durations[which];
-                    String label = options[which];
-                    int fee = prices[which];
-
-                    new AlertDialog.Builder(this)
-                            .setTitle("Confirm Time Extension ⏱️")
-                            .setMessage("Extend dining session by " + label.split(" ")[0] + "?\n\n"
-                                    + "Additional Charge: ₱" + fee + "\n"
-                                    + "This fee will be added to your table's final checkout bill.")
-                            .setPositiveButton("Confirm (+₱" + fee + ")", (confirmDialog, btnWhich) -> {
-                                TableTimerManager.getInstance().extendTime(tableCode, addedMillis, fee);
-                                BackendSyncManager.getInstance().extendTimer(tableCode, addedMillis, null);
-                                updateTimerBanner();
-
-                                boolean started = TableTimerManager.getInstance().isTimerStarted(tableCode);
-                                String toastMsg = started
-                                        ? "Dining session extended by " + label.split(" ")[0] + " (+₱" + fee + " added)! ⏱️"
-                                        : "Extension queued! (" + label.split(" ")[0] + " +₱" + fee + " will be applied when food arrives)";
-                                Toast.makeText(this, toastMsg, Toast.LENGTH_SHORT).show();
-                            })
-                            .setNegativeButton("Cancel", null)
-                            .show();
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
-    }
-
+    // TO START BACKGROUND REFRESH LOOP FOR DINING COUNTDOWN HUD
     private void startTimerUpdates() {
         timerHandler = new Handler(Looper.getMainLooper());
         timerRunnable = new Runnable() {
@@ -396,6 +443,7 @@ public class MenuActivity extends AppCompatActivity {
             public void run() {
                 updateTimerBanner();
                 tick++;
+                // SYNC TIMER WITH SERVER EVERY 2 SECONDS
                 if (tick % 2 == 0) {
                     BackendSyncManager.getInstance().syncTimer(tableCode, (started, remaining, formatted, expired) -> {
                         updateTimerBanner();
@@ -409,6 +457,7 @@ public class MenuActivity extends AppCompatActivity {
         timerHandler.post(timerRunnable);
     }
 
+    // TO UPDATE TIMER HUD BANNER TEXT, COLOR, AND STATUS
     private void updateTimerBanner() {
         if (tvTimerCountdown == null) return;
 
@@ -416,6 +465,7 @@ public class MenuActivity extends AppCompatActivity {
         boolean isCheckedOut = TableTimerManager.getInstance().isTableCheckedOut(tableCode);
         boolean hasActiveDiningParty = hasOrdered || OrderRepository.getInstance().hasInitialOrder(tableCode) || waitingCheckoutDialog != null;
 
+        // TABLE IS CHECKED OUT
         if (isCheckedOut && hasActiveDiningParty) {
             tvTimerIcon.setText("●");
             tvTimerTitle.setText("Session Complete");
@@ -439,8 +489,9 @@ public class MenuActivity extends AppCompatActivity {
                         })
                         .show();
             }
-        } else if (isCheckedOut && !hasActiveDiningParty) {
-            // Stale checkout state from previous dining party; clear it
+        } 
+        // STALE CHECKOUT STATE FROM PREVIOUS VISIT
+        else if (isCheckedOut && !hasActiveDiningParty) {
             TableTimerManager.getInstance().resetTable(tableCode);
             BackendSyncManager.getInstance().resetTableSession(tableCode, null);
             tvTimerIcon.setText("⏳");
@@ -448,22 +499,28 @@ public class MenuActivity extends AppCompatActivity {
             tvTimerSubtitle.setText("Starts when first food order arrives");
             tvTimerCountdown.setText(TableTimerManager.getInstance().getFormattedRemainingTime(tableCode));
             tvTimerCountdown.setTextColor(getColor(R.color.text_muted));
-        } else if (!started) {
+        } 
+        // TIMER NOT YET STARTED (WAITING FOR FIRST SERVED DISH)
+        else if (!started) {
             tvTimerIcon.setText("⏳");
             tvTimerTitle.setText("Dining Timer");
             tvTimerSubtitle.setText("Starts when first food order arrives");
             tvTimerCountdown.setText(TableTimerManager.getInstance().getFormattedRemainingTime(tableCode));
             tvTimerCountdown.setTextColor(getColor(R.color.text_muted));
-        } else if (TableTimerManager.getInstance().isExpired(tableCode)) {
+        } 
+        // 1-HOUR DINING TIME EXPIRED
+        else if (TableTimerManager.getInstance().isExpired(tableCode)) {
             tvTimerIcon.setText("●");
             tvTimerTitle.setText("Dining Time Expired");
             tvTimerSubtitle.setText("Tap Extend to add more time");
             tvTimerCountdown.setText("00:00");
             tvTimerCountdown.setTextColor(getColor(R.color.primary));
-        } else {
+        } 
+        // TIMER RUNNING ACTIVELY
+        else {
             long remaining = TableTimerManager.getInstance().getRemainingMillis(tableCode);
             tvTimerCountdown.setText(TableTimerManager.getInstance().getFormattedRemainingTime(tableCode));
-            if (remaining <= 10 * 60 * 1000L) { // Less than 10 mins remaining
+            if (remaining <= 10 * 60 * 1000L) { // LESS THAN 10 MINUTES REMAINING WARNING
                 tvTimerIcon.setText("●");
                 tvTimerTitle.setText("Time Ending Soon");
                 tvTimerSubtitle.setText("Less than 10 minutes remaining");
@@ -477,14 +534,52 @@ public class MenuActivity extends AppCompatActivity {
         }
     }
 
-    @Override
-    protected void onDestroy() {
-        super.onDestroy();
-        if (timerHandler != null && timerRunnable != null) {
-            timerHandler.removeCallbacks(timerRunnable);
-        }
+    // TO SHOW TIME EXTENSION DIALOG OPTIONS (+15m, +30m, +1h)
+    private void showExtendTimeDialog() {
+        String[] options = new String[] {
+                "+15 Minutes (+₱100)",
+                "+30 Minutes (+₱180)",
+                "+1 Hour (60 mins) (+₱300)"
+        };
+        long[] durations = new long[] {
+                15 * 60 * 1000L,
+                30 * 60 * 1000L,
+                60 * 60 * 1000L
+        };
+        int[] prices = new int[] { 100, 180, 300 };
+
+        new AlertDialog.Builder(this)
+                .setTitle("Extend Dining Time ⏱️")
+                .setItems(options, (dialog, which) -> {
+                    long addedMillis = durations[which];
+                    String label = options[which];
+                    int fee = prices[which];
+
+                    // CONFIRMATION DIALOG EXPLAINING ADDITIONAL CHARGE
+                    new AlertDialog.Builder(this)
+                            .setTitle("Confirm Time Extension ⏱️")
+                            .setMessage("Extend dining session by " + label.split(" ")[0] + "?\n\n"
+                                    + "Additional Charge: ₱" + fee + "\n"
+                                    + "This fee will be added to your table's final checkout bill.")
+                            .setPositiveButton("Confirm (+₱" + fee + ")", (confirmDialog, btnWhich) -> {
+                                TableTimerManager.getInstance().extendTime(tableCode, addedMillis, fee);
+                                BackendSyncManager.getInstance().extendTimer(tableCode, addedMillis, null);
+                                updateTimerBanner();
+
+                                boolean started = TableTimerManager.getInstance().isTimerStarted(tableCode);
+                                String toastMsg = started
+                                        ? "Dining session extended by " + label.split(" ")[0] + " (+₱" + fee + " added)! ⏱️"
+                                        : "Extension queued! (" + label.split(" ")[0] + " +₱" + fee + " will be applied when food arrives)";
+                                Toast.makeText(this, toastMsg, Toast.LENGTH_SHORT).show();
+                            })
+                            .setNegativeButton("Cancel", null)
+                            .show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
+    // TO DISPLAY UPGRADE PROMPT DIALOG WHEN CUSTOMER TAPS A HIGHER-TIER DISH
     private void promptUpgrade(String itemName, String requiredSet) {
         new AlertDialog.Builder(this)
                 .setTitle("Upgrade Required")
@@ -502,6 +597,11 @@ public class MenuActivity extends AppCompatActivity {
                 .show();
     }
 
+    // ==============================================================================
+    // STAFF ASSISTANCE & BILL-OUT CHECKOUT REQUESTS
+    // ==============================================================================
+
+    // TO SEND A STAFF CALL ASSISTANCE REQUEST (BELL ICON)
     private void showCallStaffDialog() {
         new AlertDialog.Builder(this)
                 .setTitle("🛎️ Call Staff")
@@ -515,20 +615,23 @@ public class MenuActivity extends AppCompatActivity {
                 .show();
     }
 
+    // TO DISPLAY BILL COMPUTATION SUMMARY BEFORE OFFICIAL CHECKOUT REQUEST
     private void showExitOrCheckoutDialog() {
+        // CALCULATE TOTAL BILL (HEADCOUNT * PRICE PER PAX + EXTENSION FEES)
         int pricePerPax = currentSet.getPricePerPax();
         int baseBill = headCount * pricePerPax;
         int extensionFee = TableTimerManager.getInstance().getExtensionFee(tableCode);
         int totalBill = baseBill + extensionFee;
 
+        // FORMAT BILL SUMMARY RECEIPT
         StringBuilder billSummary = new StringBuilder();
         billSummary.append("Table: ").append(tableCode).append("\n")
                 .append("Meal Plan: ").append(currentSet.getCode()).append(" • ").append(currentSet.getTitle()).append("\n")
-                .append("Headcount: ").append(headCount).append(" Pax (₱").append(pricePerPax).append(" / pax) = ₱").append(String.format("%,d", baseBill)).append("\n");
+                .append("Headcount: ").append(headCount).append(" Pax (₱").append(pricePerPax).append(" / pax) = ₱").append(String.format(java.util.Locale.US, "%,d", baseBill)).append("\n");
         if (extensionFee > 0) {
-            billSummary.append("Time Extension Fee: +₱").append(String.format("%,d", extensionFee)).append("\n");
+            billSummary.append("Time Extension Fee: +₱").append(String.format(java.util.Locale.US, "%,d", extensionFee)).append("\n");
         }
-        billSummary.append("Total Bill: ₱").append(String.format("%,d", totalBill)).append("\n\n")
+        billSummary.append("Total Bill: ₱").append(String.format(java.util.Locale.US, "%,d", totalBill)).append("\n\n")
                 .append("Tap 'Officially Checkout' to send a checkout request to Floor Staff. Staff will arrive at your table to verify your bill and confirm your checkout.");
 
         new AlertDialog.Builder(this)
@@ -541,8 +644,9 @@ public class MenuActivity extends AppCompatActivity {
                 .show();
     }
 
+    // TO TRANSMIT CHECKOUT REQUEST TO FLOOR SERVICE DISPLAY
     private void requestCustomerCheckout(int totalBill) {
-        String reqMsg = "Checkout Request • Total: ₱" + String.format("%,d", totalBill);
+        String reqMsg = "Checkout Request • Total: ₱" + String.format(java.util.Locale.US, "%,d", totalBill);
         ServiceRequestManager.getInstance().requestCheckout(tableCode, totalBill);
         BackendSyncManager.getInstance().sendRequest(tableCode, reqMsg, true, totalBill, null);
 
@@ -550,9 +654,10 @@ public class MenuActivity extends AppCompatActivity {
             waitingCheckoutDialog.dismiss();
         }
 
+        // SHOW WAITING DIALOG UNTIL FLOOR STAFF CONFIRMS PAYMENT
         waitingCheckoutDialog = new AlertDialog.Builder(this)
                 .setTitle("⏳ Checkout Requested")
-                .setMessage("Your checkout request has been sent to Floor Staff.\n\nTotal Bill: ₱" + String.format("%,d", totalBill)
+                .setMessage("Your checkout request has been sent to Floor Staff.\n\nTotal Bill: ₱" + String.format(java.util.Locale.US, "%,d", totalBill)
                         + "\n\nPlease wait at " + tableCode + ". A staff member will confirm your payment and finalize your checkout.")
                 .setCancelable(false)
                 .setNegativeButton("Cancel Request", (dialog, which) -> {
@@ -562,6 +667,11 @@ public class MenuActivity extends AppCompatActivity {
                 .show();
     }
 
+    // ==============================================================================
+    // BACK NAVIGATION HANDLING
+    // ==============================================================================
+
+    // TO SETUP SYSTEM BACK PRESS DISPATCHER INTERCEPTION
     private void setupBackPressHandling() {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
@@ -571,6 +681,7 @@ public class MenuActivity extends AppCompatActivity {
         });
     }
 
+    // TO WARN CUSTOMER IF RETURNING TO ENTRANCE DURING ACTIVE DINING SESSION
     private void handleBackPress() {
         boolean isDining = hasOrdered
                 || OrderRepository.getInstance().hasInitialOrder(tableCode)

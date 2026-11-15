@@ -1,3 +1,11 @@
+/*
+ * Project: Samgyupsal Ordering System
+ * Package: com.example.samgyupsalorderingsystem
+ * Course: CC106 Application Development & Emerging Technologies
+ * Description: Restaurant admin management console for revenue metrics, pricing, accounts, and reports.
+ * Author: Maew
+ */
+
 package com.example.samgyupsalorderingsystem;
 
 import android.os.Bundle;
@@ -27,21 +35,44 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+/**
+ * Admin Activity providing executive overview:
+ * - Real-time Gross Revenue calculation and active dining tables counter
+ * - Dynamic package pricing configuration (Set Meal A, B, C)
+ * - Staff and Admin passkey management
+ * - Daily sales and popular food item consumption reports
+ * - End-of-day restaurant database reset
+ * 
+ * @author Maew
+ */
 public class AdminActivity extends AppCompatActivity {
 
-    private TextView tvAdminSales;
-    private TextView tvAdminActiveTables;
-    private TextView tvAdminCompletedOrders;
+    // ==============================================================================
+    // UI VIEW REFERENCES AND STATE ATTRIBUTES
+    // ==============================================================================
 
-    private Handler pollHandler;
-    private Runnable pollRunnable;
+    // EXECUTIVE DASHBOARD METRIC LABELS
+    private TextView tvAdminSales;               // TOTAL GROSS SALES DISPLAY (₱)
+    private TextView tvAdminActiveTables;        // COUNT OF ACTIVE OCCUPIED TABLES
+    private TextView tvAdminCompletedOrders;     // COUNT OF COMPLETED & DELIVERED ORDERS
+
+    // BACKGROUND POLLING HANDLERS
+    private Handler pollHandler;                 // HANDLER FOR 3-SECOND METRICS REFRESH
+    private Runnable pollRunnable;               // RUNNABLE EXECUTING ORDERS & TIMERS SYNC
+
+    // ==============================================================================
+    // ACTIVITY LIFECYCLE METHODS
+    // ==============================================================================
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        
+        // ENABLE MODERN EDGE-TO-EDGE DISPLAY
         EdgeToEdge.enable(this);
         setContentView(R.layout.activity_admin);
 
+        // SETUP WINDOW PADDING AND INSETS
         View adminRoot = findViewById(R.id.adminRoot);
         View headerContent = findViewById(R.id.adminHeaderContent);
         View scrollView = findViewById(R.id.adminScrollView);
@@ -67,12 +98,14 @@ public class AdminActivity extends AppCompatActivity {
             return insets;
         });
 
+        // CONFIGURE STATUS BAR THEME
         WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
         if (controller != null) {
             controller.setAppearanceLightStatusBars(false);
             controller.setAppearanceLightNavigationBars(true);
         }
 
+        // INITIALIZE ALL UI VIEWS AND LISTENERS
         initViews();
         updateMetrics();
     }
@@ -80,16 +113,27 @@ public class AdminActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        
+        // REFRESH FULL SUITE OF DATA FROM SERVER
         syncAllData();
+        
+        // START 3-SECOND RECURRING POLLING
         startPolling();
     }
 
     @Override
     protected void onPause() {
         super.onPause();
+        
+        // STOP BACKGROUND POLLING THREAD
         stopPolling();
     }
 
+    // ==============================================================================
+    // SERVER SYNCHRONIZATION & RECURRING POLLING
+    // ==============================================================================
+
+    // TO SYNC PRICING, PASSKEYS, ORDERS, AND TIMERS CASCADE FROM BACKEND
     private void syncAllData() {
         BackendSyncManager.getInstance().syncPricing(() -> {
             BackendSyncManager.getInstance().syncAuth(() -> {
@@ -100,6 +144,7 @@ public class AdminActivity extends AppCompatActivity {
         });
     }
 
+    // TO START 3-SECOND BACKGROUND POLLING FOR LIVE REVENUE AND TABLE UPDATES
     private void startPolling() {
         if (pollHandler == null) pollHandler = new Handler(Looper.getMainLooper());
         if (pollRunnable == null) {
@@ -118,12 +163,18 @@ public class AdminActivity extends AppCompatActivity {
         pollHandler.postDelayed(pollRunnable, 3000);
     }
 
+    // TO STOP 3-SECOND BACKGROUND POLLING
     private void stopPolling() {
         if (pollHandler != null && pollRunnable != null) {
             pollHandler.removeCallbacks(pollRunnable);
         }
     }
 
+    // ==============================================================================
+    // UI INITIALIZATION & BINDING
+    // ==============================================================================
+
+    // TO BIND COMPONENT REFERENCES FROM XML LAYOUT
     private void initViews() {
         tvAdminSales = findViewById(R.id.tvAdminSales);
         tvAdminActiveTables = findViewById(R.id.tvAdminActiveTables);
@@ -136,17 +187,20 @@ public class AdminActivity extends AppCompatActivity {
         MaterialButton btnReports = findViewById(R.id.btnReports);
         MaterialButton btnAdminResetDb = findViewById(R.id.btnAdminResetDb);
 
+        // ATTACH ACTION DIALOG LISTENERS
         btnActiveTables.setOnClickListener(v -> showActiveTablesDialog());
         btnManageMenu.setOnClickListener(v -> showMenuPricingDialog());
         btnManageStaff.setOnClickListener(v -> showStaffAccountsDialog());
         btnReports.setOnClickListener(v -> showSalesReportDialog());
         btnAdminResetDb.setOnClickListener(v -> showResetDatabaseDialog());
 
+        // LOGOUT ACTION
         btnAdminLogout.setOnClickListener(v -> {
             Toast.makeText(this, "Admin signed out", Toast.LENGTH_SHORT).show();
             finish();
         });
 
+        // DISPLAY APP VERSION
         TextView tvAdminAppVersion = findViewById(R.id.tvAdminAppVersion);
         if (tvAdminAppVersion != null) {
             try {
@@ -158,21 +212,31 @@ public class AdminActivity extends AppCompatActivity {
         }
     }
 
+    // ==============================================================================
+    // EXECUTIVE REVENUE & ACTIVE TABLES METRICS CALCULATION
+    // ==============================================================================
+
+    // TO RECALCULATE GROSS REVENUE, ACTIVE TABLES, AND COMPLETED ORDER COUNTS
     private void updateMetrics() {
         List<BacksiteOrder> orders = OrderRepository.getInstance().getAllOrders();
         Set<String> activeTables = new HashSet<>();
         int completedOrders = 0;
         int totalSales = 0;
 
-        // Calculate sales from distinct table initial orders
+        // CALCULATE REVENUE FROM DISTINCT BILLED TABLES
         Set<String> billedTables = new HashSet<>();
         for (BacksiteOrder order : orders) {
+            // COUNT ACTIVE OCCUPIED TABLES
             if (!TableTimerManager.getInstance().isTableCheckedOut(order.getTableCode()) && !order.isCheckedOut()) {
                 activeTables.add(order.getTableCode());
             }
+
+            // COUNT COMPLETED FOOD TICKETS
             if (order.isServed() || order.isCheckedOut()) {
                 completedOrders++;
             }
+
+            // CALCULATE FINANCIAL SALES FROM STARTER PACKAGE AND EXTENSION CHARGES
             if (!order.isAddon() && !billedTables.contains(order.getTableCode())) {
                 billedTables.add(order.getTableCode());
                 SetMeal set = SetMeal.fromString(order.getSetMeal());
@@ -182,8 +246,9 @@ public class AdminActivity extends AppCompatActivity {
             }
         }
 
+        // UPDATE EXECUTIVE SCORECARD TEXT LABELS
         if (tvAdminSales != null) {
-            tvAdminSales.setText("₱" + String.format("%,d", totalSales));
+            tvAdminSales.setText("₱" + String.format(java.util.Locale.US, "%,d", totalSales));
         }
         if (tvAdminActiveTables != null) {
             tvAdminActiveTables.setText(activeTables.size() + " Active");
@@ -193,6 +258,11 @@ public class AdminActivity extends AppCompatActivity {
         }
     }
 
+    // ==============================================================================
+    // ACTIVE TABLES & LIVE TIMER STATUS MODAL
+    // ==============================================================================
+
+    // TO SHOW ACTIVE TABLE SESSIONS AND ALLOW ADMIN TO FORCE-CHECKOUT A TABLE
     private void showActiveTablesDialog() {
         List<BacksiteOrder> orders = OrderRepository.getInstance().getAllOrders();
         Set<String> tables = new HashSet<>();
@@ -248,12 +318,18 @@ public class AdminActivity extends AppCompatActivity {
                 .show();
     }
 
+    // ==============================================================================
+    // MENU PRICING MANAGEMENT DIALOG
+    // ==============================================================================
+
+    // TO DISPLAY MENU PRICING MANAGEMENT DIALOG FOR SET A, B, AND C
     private void showMenuPricingDialog() {
         View view = LayoutInflater.from(this).inflate(R.layout.dialog_manage_pricing, null);
         TextInputEditText etA = view.findViewById(R.id.etPriceA);
         TextInputEditText etB = view.findViewById(R.id.etPriceB);
         TextInputEditText etC = view.findViewById(R.id.etPriceC);
 
+        // PRELOAD CURRENT PRICES
         etA.setText(String.valueOf(SetMeal.getPriceSetA()));
         etB.setText(String.valueOf(SetMeal.getPriceSetB()));
         etC.setText(String.valueOf(SetMeal.getPriceSetC()));
@@ -280,11 +356,17 @@ public class AdminActivity extends AppCompatActivity {
                 .show();
     }
 
+    // ==============================================================================
+    // STAFF & ADMIN PASSKEYS MANAGEMENT DIALOG
+    // ==============================================================================
+
+    // TO DISPLAY PASSKEYS CONFIGURATION DIALOG
     private void showStaffAccountsDialog() {
         View view = LayoutInflater.from(this).inflate(R.layout.dialog_manage_staff, null);
         TextInputEditText etStaff = view.findViewById(R.id.etStaffPass);
         TextInputEditText etAdmin = view.findViewById(R.id.etAdminPass);
 
+        // PRELOAD CURRENT PASSKEYS
         etStaff.setText(AuthManager.getStaffPasskey());
         etAdmin.setText(AuthManager.getAdminPasskey());
 
@@ -305,6 +387,11 @@ public class AdminActivity extends AppCompatActivity {
                 .show();
     }
 
+    // ==============================================================================
+    // DAILY SALES & INVENTORY CONSUMPTION REPORT
+    // ==============================================================================
+
+    // TO GENERATE AND DISPLAY COMPREHENSIVE FINANCIAL AND INVENTORY AUDIT REPORT
     private void showSalesReportDialog() {
         List<BacksiteOrder> orders = OrderRepository.getInstance().getAllOrders();
         if (orders.isEmpty()) {
@@ -322,7 +409,7 @@ public class AdminActivity extends AppCompatActivity {
         Set<String> billedTables = new HashSet<>();
         Map<String, Integer> itemConsumption = new LinkedHashMap<>();
 
-        // 1. Aggregate Food Item Consumptions across all orders (initial + add-ons)
+        // 1. AGGREGATE FOOD ITEM CONSUMPTIONS ACROSS ALL TICKETS (STARTERS + REFILLS)
         for (BacksiteOrder order : orders) {
             if (order.getItems() != null) {
                 for (String itemStr : order.getItems()) {
@@ -341,7 +428,7 @@ public class AdminActivity extends AppCompatActivity {
             }
         }
 
-        // 2. Aggregate Financial Billing per Table
+        // 2. AGGREGATE FINANCIAL BILLING BREAKDOWN PER TABLE
         for (BacksiteOrder order : orders) {
             if (!order.isAddon() && !billedTables.contains(order.getTableCode())) {
                 billedTables.add(order.getTableCode());
@@ -354,20 +441,22 @@ public class AdminActivity extends AppCompatActivity {
 
                 sb.append("• ").append(order.getTableCode())
                   .append(" (").append(order.getHeadCount()).append(" Pax • ").append(order.getSetMeal()).append(")\n")
-                  .append("  Base: ₱").append(price).append(" × ").append(order.getHeadCount()).append(" = ₱").append(String.format("%,d", order.getHeadCount() * price));
+                  .append("  Base: ₱").append(price).append(" × ").append(order.getHeadCount()).append(" = ₱").append(String.format(java.util.Locale.US, "%,d", order.getHeadCount() * price));
                 if (extFee > 0) {
                     sb.append(" (+₱").append(extFee).append(" ext)");
                 }
-                sb.append("\n  Subtotal: ₱").append(String.format("%,d", subtotal)).append("\n\n");
+                sb.append("\n  Subtotal: ₱").append(String.format(java.util.Locale.US, "%,d", subtotal)).append("\n\n");
             }
         }
 
+        // 3. FINANCIAL SUMMARY SECTION
         sb.append("=============================\n");
         sb.append("📊 FINANCIAL OVERVIEW:\n");
         sb.append("• Total Tables Billed: ").append(billedTables.size()).append("\n");
         sb.append("• Total Guests (Pax): ").append(totalPax).append("\n");
-        sb.append("• Total Gross Revenue: ₱").append(String.format("%,d", grandTotal)).append("\n");
+        sb.append("• Total Gross Revenue: ₱").append(String.format(java.util.Locale.US, "%,d", grandTotal)).append("\n");
 
+        // 4. POPULAR DISHES AND CONSUMPTION RANKINGS
         if (!itemConsumption.isEmpty()) {
             sb.append("\n=============================\n");
             sb.append("🥩 DAILY FOOD CONSUMPTION:\n");
@@ -378,6 +467,7 @@ public class AdminActivity extends AppCompatActivity {
             }
         }
 
+        // DISPLAY SALES & CONSUMPTION REPORT MODAL
         new AlertDialog.Builder(this)
                 .setTitle("Daily Sales & Consumption Report")
                 .setMessage(sb.toString().trim())
@@ -385,6 +475,11 @@ public class AdminActivity extends AppCompatActivity {
                 .show();
     }
 
+    // ==============================================================================
+    // END-OF-DAY RESTAURANT DATABASE RESET
+    // ==============================================================================
+
+    // TO DISPLAY CONFIRMATION DIALOG BEFORE CLEARING ALL RESTAURANT SESSIONS & METRICS
     private void showResetDatabaseDialog() {
         new AlertDialog.Builder(this)
                 .setTitle("Reset Entire Restaurant Data")

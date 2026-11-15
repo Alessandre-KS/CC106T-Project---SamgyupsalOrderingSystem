@@ -1,6 +1,16 @@
+/*
+ * Project: Samgyupsal Ordering System
+ * Package: com.example.samgyupsalorderingsystem
+ * Course: CC106 Application Development & Emerging Technologies
+ * Description: Staff management interface with dual Chef KDS and Floor Service stations.
+ * Author: Maew
+ */
+
 package com.example.samgyupsalorderingsystem;
 
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -24,30 +34,53 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
+/**
+ * Staff Activity providing dual-view operations:
+ * 1. Chef Station: Kitchen Display System (KDS) showing pending tickets to prepare and mark ready.
+ * 2. Floor Station: Pickup queue to serve dishes, start timers, attend calls, and confirm checkouts.
+ * 
+ * @author Maew
+ */
 public class StaffActivity extends AppCompatActivity {
 
-    private LinearLayout layoutChefView;
-    private LinearLayout layoutFloorView;
+    // ==============================================================================
+    // UI VIEW REFERENCES AND STATE ATTRIBUTES
+    // ==============================================================================
 
-    private TextView tvChefEmptyState;
-    private TextView tvFloorEmptyState;
-    private LinearLayout containerChefOrders;
-    private LinearLayout containerFloorOrders;
-    private LinearLayout containerAssistanceAlerts;
-    private TextView tvNoActiveTimers;
-    private LinearLayout containerTableTimers;
+    // STATION LAYOUT CONTAINERS
+    private LinearLayout layoutChefView;         // CHEF KITCHEN DISPLAY PANEL
+    private LinearLayout layoutFloorView;        // FLOOR SERVICE PANEL
 
-    private android.os.Handler pollHandler;
-    private Runnable pollRunnable;
-    private android.os.Handler timerTickerHandler;
-    private Runnable timerTickerRunnable;
+    // EMPTY QUEUE PLACEHOLDERS
+    private TextView tvChefEmptyState;           // PLACEHOLDER WHEN NO CHEF ORDERS
+    private TextView tvFloorEmptyState;          // PLACEHOLDER WHEN NO PICKUP ORDERS
+    private TextView tvNoActiveTimers;           // PLACEHOLDER WHEN NO ACTIVE TIMERS
+
+    // DYNAMIC CARD CONTAINERS
+    private LinearLayout containerChefOrders;     // SCROLLABLE CONTAINER FOR CHEF ORDER CARDS
+    private LinearLayout containerFloorOrders;    // SCROLLABLE CONTAINER FOR FLOOR PICKUP CARDS
+    private LinearLayout containerAssistanceAlerts; // CONTAINER FOR CUSTOMER HELP & CHECKOUT ALERTS
+    private LinearLayout containerTableTimers;   // CONTAINER FOR LIVE TABLE DINING TIMERS
+
+    // BACKGROUND POLLING AND TIMER REFRESH HANDLERS
+    private Handler pollHandler;                 // HANDLER FOR SERVER POLLING LOOP (2 SECONDS)
+    private Runnable pollRunnable;               // RUNNABLE EXECUTING ORDERS & REQUESTS SYNC
+    private Handler timerTickerHandler;          // HANDLER FOR TABLE TIMERS TICK LOOP (1 SECOND)
+    private Runnable timerTickerRunnable;        // RUNNABLE TICKING TIMER COUNTDOWNS
+
+    // ==============================================================================
+    // ACTIVITY LIFECYCLE METHODS
+    // ==============================================================================
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        
+        // ENABLE MODERN EDGE-TO-EDGE DISPLAY
         EdgeToEdge.enable(this);
         setContentView(R.layout.activity_staff);
 
+        // SETUP SYSTEM WINDOW INSETS
         View staffRoot = findViewById(R.id.staffRoot);
         View headerContent = findViewById(R.id.staffHeaderContent);
         View scrollView = findViewById(R.id.staffScrollView);
@@ -73,12 +106,14 @@ public class StaffActivity extends AppCompatActivity {
             return insets;
         });
 
+        // CONFIGURE STATUS BAR THEME
         WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
         if (controller != null) {
             controller.setAppearanceLightStatusBars(false);
             controller.setAppearanceLightNavigationBars(true);
         }
 
+        // INITIALIZE ALL UI VIEWS AND LISTENERS
         initViews();
         setupStationToggle();
         setupFloorExtendTime();
@@ -89,11 +124,15 @@ public class StaffActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        
+        // SYNC ORDERS, TIMERS, AND REQUESTS FROM BACKEND SERVER
         BackendSyncManager.getInstance().syncOrders(() -> {
             BackendSyncManager.getInstance().syncAllTimers(() -> {
                 BackendSyncManager.getInstance().syncRequests(this::refreshOrders);
             });
         });
+        
+        // START LIVE 2-SECOND POLLING AND 1-SECOND TIMER COUNTDOWN TICKERS
         startPolling();
         startTimerTicker();
     }
@@ -101,12 +140,19 @@ public class StaffActivity extends AppCompatActivity {
     @Override
     protected void onPause() {
         super.onPause();
+        
+        // STOP BACKGROUND THREADS TO PREVENT BATTERY DRAIN AND LEAKS
         stopPolling();
         stopTimerTicker();
     }
 
+    // ==============================================================================
+    // REAL-TIME BACKGROUND POLLING & TIMER TICKERS
+    // ==============================================================================
+
+    // TO START BACKGROUND RECURRING 2-SECOND SERVER POLLING
     private void startPolling() {
-        if (pollHandler == null) pollHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+        if (pollHandler == null) pollHandler = new Handler(Looper.getMainLooper());
         if (pollRunnable == null) {
             pollRunnable = new Runnable() {
                 @Override
@@ -125,14 +171,16 @@ public class StaffActivity extends AppCompatActivity {
         pollHandler.postDelayed(pollRunnable, 2000);
     }
 
+    // TO STOP SERVER POLLING
     private void stopPolling() {
         if (pollHandler != null && pollRunnable != null) {
             pollHandler.removeCallbacks(pollRunnable);
         }
     }
 
+    // TO START 1-SECOND TIMER TICKER FOR LIVE COUNTDOWNS
     private void startTimerTicker() {
-        if (timerTickerHandler == null) timerTickerHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+        if (timerTickerHandler == null) timerTickerHandler = new Handler(Looper.getMainLooper());
         if (timerTickerRunnable == null) {
             timerTickerRunnable = new Runnable() {
                 @Override
@@ -145,12 +193,18 @@ public class StaffActivity extends AppCompatActivity {
         timerTickerHandler.postDelayed(timerTickerRunnable, 1000);
     }
 
+    // TO STOP 1-SECOND TIMER TICKER
     private void stopTimerTicker() {
         if (timerTickerHandler != null && timerTickerRunnable != null) {
             timerTickerHandler.removeCallbacks(timerTickerRunnable);
         }
     }
 
+    // ==============================================================================
+    // UI INITIALIZATION & BINDING
+    // ==============================================================================
+
+    // TO BIND COMPONENT REFERENCES FROM XML LAYOUT
     private void initViews() {
         layoutChefView = findViewById(R.id.layoutChefView);
         layoutFloorView = findViewById(R.id.layoutFloorView);
@@ -163,18 +217,25 @@ public class StaffActivity extends AppCompatActivity {
         tvNoActiveTimers = findViewById(R.id.tvNoActiveTimers);
         containerTableTimers = findViewById(R.id.containerTableTimers);
 
+        // LOGOUT BUTTON LISTENER
         MaterialButton btnStaffLogout = findViewById(R.id.btnStaffLogout);
         btnStaffLogout.setOnClickListener(v -> {
             Toast.makeText(this, "Backsite signed out", Toast.LENGTH_SHORT).show();
             finish();
         });
 
+        // CLEAR DATABASE RESET BUTTON LISTENER
         MaterialButton btnClearDatabase = findViewById(R.id.btnClearDatabase);
         if (btnClearDatabase != null) {
             btnClearDatabase.setOnClickListener(v -> showClearDatabaseConfirmation());
         }
     }
 
+    // ==============================================================================
+    // STATION TOGGLE (CHEF KITCHEN DISPLAY VS FLOOR SERVICE)
+    // ==============================================================================
+
+    // TO CONFIGURE TOGGLE BUTTON BETWEEN CHEF KDS AND FLOOR SERVICE STATIONS
     private void setupStationToggle() {
         MaterialButtonToggleGroup toggleGroup = findViewById(R.id.toggleStationGroup);
         toggleGroup.check(R.id.btnTabChef);
@@ -182,16 +243,20 @@ public class StaffActivity extends AppCompatActivity {
         toggleGroup.addOnButtonCheckedListener((group, checkedId, isChecked) -> {
             if (!isChecked) return;
 
+            // SHOW CHEF KITCHEN DISPLAY
             if (checkedId == R.id.btnTabChef) {
                 layoutChefView.setVisibility(View.VISIBLE);
                 layoutFloorView.setVisibility(View.GONE);
-            } else if (checkedId == R.id.btnTabFloor) {
+            } 
+            // SHOW FLOOR SERVICE DISPLAY
+            else if (checkedId == R.id.btnTabFloor) {
                 layoutChefView.setVisibility(View.GONE);
                 layoutFloorView.setVisibility(View.VISIBLE);
             }
         });
     }
 
+    // TO CONFIGURE FLOOR EXTEND TIME BUTTON SHORTCUT
     private void setupFloorExtendTime() {
         MaterialButton btnStaffExtendTime = findViewById(R.id.btnStaffExtendTime);
         if (btnStaffExtendTime != null) {
@@ -199,6 +264,7 @@ public class StaffActivity extends AppCompatActivity {
         }
     }
 
+    // TO CONFIGURE FLOOR MANUAL CHECKOUT BUTTON SHORTCUT
     private void setupFloorCheckout() {
         MaterialButton btnStaffCheckout = findViewById(R.id.btnStaffCheckout);
         if (btnStaffCheckout != null) {
@@ -206,14 +272,17 @@ public class StaffActivity extends AppCompatActivity {
         }
     }
 
-    /**
-     * Refreshes both Chef and Floor Staff order queues from the live OrderRepository.
-     */
+    // TO REFRESH BOTH CHEF AND FLOOR STATION ORDER LISTS
     private void refreshOrders() {
         populateChefStation();
         populateFloorStation();
     }
 
+    // ==============================================================================
+    // CHEF KITCHEN DISPLAY SYSTEM (KDS) & "MARK READY"
+    // ==============================================================================
+
+    // TO POPULATE ALL ORDERS CURRENTLY PREPARING IN THE KITCHEN
     private void populateChefStation() {
         if (containerChefOrders == null) return;
         containerChefOrders.removeAllViews();
@@ -230,6 +299,12 @@ public class StaffActivity extends AppCompatActivity {
         }
     }
 
+    /**
+     * TO CREATE A KITCHEN ORDER TICKET CARD WITH A "MARK READY" BUTTON
+     * 
+     * @param order BacksiteOrder to display
+     * @return Formatted MaterialCardView component
+     */
     private View createChefOrderCard(BacksiteOrder order) {
         MaterialCardView card = new MaterialCardView(this);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
@@ -247,7 +322,7 @@ public class StaffActivity extends AppCompatActivity {
         int pad = (int) (14 * getResources().getDisplayMetrics().density);
         content.setPadding(pad, pad, pad, pad);
 
-        // Header: Table name + Badge
+        // HEADER: TABLE NAME AND ORDER TYPE BADGE
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -269,7 +344,7 @@ public class StaffActivity extends AppCompatActivity {
         header.addView(tvBadge);
         content.addView(header);
 
-        // Items List
+        // ITEMIZED FOOD ITEMS LIST
         TextView tvItems = new TextView(this);
         tvItems.setText(order.getFormattedItems());
         tvItems.setTextColor(getColor(R.color.text_main));
@@ -279,7 +354,7 @@ public class StaffActivity extends AppCompatActivity {
         tvItems.setLayoutParams(itemsParams);
         content.addView(tvItems);
 
-        // Action Button
+        // "MARK READY" ACTION BUTTON
         MaterialButton btnReady = new MaterialButton(this);
         btnReady.setText("Mark Ready");
         btnReady.setAllCaps(false);
@@ -299,6 +374,11 @@ public class StaffActivity extends AppCompatActivity {
         return card;
     }
 
+    // ==============================================================================
+    // FLOOR SERVICE DISPLAY & "SERVE TO TABLE"
+    // ==============================================================================
+
+    // TO POPULATE FLOOR STATION ASSISTANCE ALERTS, TIMERS, AND PICKUP QUEUE
     private void populateFloorStation() {
         populateAssistanceAlerts();
         populateTableTimers();
@@ -318,6 +398,12 @@ public class StaffActivity extends AppCompatActivity {
         }
     }
 
+    /**
+     * TO CREATE A PICKUP ORDER CARD WITH A "SERVE TO TABLE" BUTTON
+     * 
+     * @param order BacksiteOrder to display
+     * @return Formatted MaterialCardView component
+     */
     private View createFloorOrderCard(BacksiteOrder order) {
         MaterialCardView card = new MaterialCardView(this);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
@@ -335,7 +421,7 @@ public class StaffActivity extends AppCompatActivity {
         int pad = (int) (14 * getResources().getDisplayMetrics().density);
         content.setPadding(pad, pad, pad, pad);
 
-        // Header: Table name + Status
+        // HEADER: TABLE NAME AND READY STATUS
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -357,7 +443,7 @@ public class StaffActivity extends AppCompatActivity {
         header.addView(tvStatus);
         content.addView(header);
 
-        // Items List
+        // ITEMIZED FOOD ITEMS LIST
         TextView tvItems = new TextView(this);
         tvItems.setText(order.getFormattedItems());
         tvItems.setTextColor(getColor(R.color.text_main));
@@ -367,7 +453,7 @@ public class StaffActivity extends AppCompatActivity {
         tvItems.setLayoutParams(itemsParams);
         content.addView(tvItems);
 
-        // Action Button
+        // "SERVE TO TABLE" / "SERVE & START TIMER" ACTION BUTTON
         MaterialButton btnDeliver = new MaterialButton(this);
         boolean isInitial = !order.isAddon();
         btnDeliver.setText(isInitial ? "Serve & Start Timer" : "Serve to Table");
@@ -380,6 +466,7 @@ public class StaffActivity extends AppCompatActivity {
             order.markServed();
             BackendSyncManager.getInstance().markOrderDelivered(order.getOrderId(), null);
             if (isInitial) {
+                // START 1-HOUR DINING TIMER UPON FIRST STARTER MEAL DELIVERY
                 TableTimerManager.getInstance().startTimer(order.getTableCode());
                 Toast.makeText(this, order.getTableCode() + " delivered! 1-hour dining timer officially started ⏱️", Toast.LENGTH_SHORT).show();
             } else {
@@ -393,6 +480,11 @@ public class StaffActivity extends AppCompatActivity {
         return card;
     }
 
+    // ==============================================================================
+    // SERVICE ASSISTANCE ALERTS & CHECKOUT REQUEST CONFIRMATION
+    // ==============================================================================
+
+    // TO POPULATE CUSTOMER SERVICE REQUESTS (STAFF HELP & BILL-OUT CALLS)
     private void populateAssistanceAlerts() {
         if (containerAssistanceAlerts == null) return;
         containerAssistanceAlerts.removeAllViews();
@@ -439,7 +531,7 @@ public class StaffActivity extends AppCompatActivity {
 
             TextView tvMsg = new TextView(this);
             if (req.isCheckout() && req.getTotalBill() > 0) {
-                tvMsg.setText("Total Bill: ₱" + String.format("%,d", req.getTotalBill()) + "\nCustomer finished dining and is ready to pay.");
+                tvMsg.setText("Total Bill: ₱" + String.format(java.util.Locale.US, "%,d", req.getTotalBill()) + "\nCustomer finished dining and is ready to pay.");
             } else {
                 tvMsg.setText(req.getMessage() != null && !req.getMessage().isEmpty() ? req.getMessage() : "Assistance / help requested");
             }
@@ -449,6 +541,7 @@ public class StaffActivity extends AppCompatActivity {
 
             content.addView(textCol);
 
+            // CHECKOUT REQUEST ACTION BUTTON
             if (req.isCheckout()) {
                 MaterialButton btnConfirmCheckout = new MaterialButton(this);
                 btnConfirmCheckout.setText("Confirm Checkout");
@@ -461,7 +554,7 @@ public class StaffActivity extends AppCompatActivity {
                     new AlertDialog.Builder(this)
                             .setTitle("Confirm Checkout for " + req.getTableCode())
                             .setMessage("Confirm customer payment and checkout for " + req.getTableCode() + "?\n\nTotal Bill: ₱"
-                                    + String.format("%,d", req.getTotalBill())
+                                    + String.format(java.util.Locale.US, "%,d", req.getTotalBill())
                                     + "\n\nThis will stop the timer and officially complete the table's dining session.")
                             .setPositiveButton("Confirm Paid & Checkout", (d, w) -> {
                                 OrderRepository.getInstance().checkoutTable(req.getTableCode());
@@ -476,7 +569,9 @@ public class StaffActivity extends AppCompatActivity {
                             .show();
                 });
                 content.addView(btnConfirmCheckout);
-            } else {
+            } 
+            // GENERAL ASSISTANCE ACTION BUTTON
+            else {
                 MaterialButton btnAttend = new MaterialButton(this);
                 btnAttend.setText("Attended");
                 btnAttend.setAllCaps(false);
@@ -498,6 +593,11 @@ public class StaffActivity extends AppCompatActivity {
         }
     }
 
+    // ==============================================================================
+    // ACTIVE DINING TABLE TIMERS HUD
+    // ==============================================================================
+
+    // TO POPULATE REAL-TIME COUNTDOWN TIMER CARDS FOR ALL OCCUPIED TABLES
     private void populateTableTimers() {
         if (containerTableTimers == null) return;
         containerTableTimers.removeAllViews();
@@ -506,6 +606,7 @@ public class StaffActivity extends AppCompatActivity {
         Set<String> processedTables = new HashSet<>();
         List<String> activeTables = new ArrayList<>();
 
+        // IDENTIFY ALL NON-CHECKED-OUT ACTIVE TABLES
         for (BacksiteOrder o : orders) {
             String table = o.getTableCode();
             if (!processedTables.contains(table)) {
@@ -523,6 +624,7 @@ public class StaffActivity extends AppCompatActivity {
 
         if (tvNoActiveTimers != null) tvNoActiveTimers.setVisibility(View.GONE);
 
+        // RENDER TIMER CARD FOR EACH ACTIVE TABLE
         for (String table : activeTables) {
             String setInfo = "";
             for (BacksiteOrder o : orders) {
@@ -546,6 +648,7 @@ public class StaffActivity extends AppCompatActivity {
             card.setCardElevation(2 * getResources().getDisplayMetrics().density);
             card.setCardBackgroundColor(getColor(R.color.surface_card));
 
+            // SET BORDER STROKE COLOR ACCORDING TO TIMER WARNING LEVEL
             int strokeColor;
             if (isExpired) {
                 strokeColor = getColor(R.color.primary);
@@ -598,6 +701,7 @@ public class StaffActivity extends AppCompatActivity {
             textCol.addView(tvTimerStatus);
             content.addView(textCol);
 
+            // QUICK CHECKOUT BUTTON FOR FLOOR STAFF
             MaterialButton btnCheckoutQuick = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
             btnCheckoutQuick.setText("Checkout");
             btnCheckoutQuick.setAllCaps(false);
@@ -629,22 +733,11 @@ public class StaffActivity extends AppCompatActivity {
         }
     }
 
-    private void showClearDatabaseConfirmation() {
-        new AlertDialog.Builder(this)
-                .setTitle("Clear Database & Sessions")
-                .setMessage("Are you sure you want to reset all data?\n\nThis will remove all customer orders, reset dining timers, and return the system to a clean fresh state (0 customers / 0 orders).")
-                .setPositiveButton("Reset Everything", (dialog, which) -> {
-                    OrderRepository.getInstance().clearAll();
-                    TableTimerManager.getInstance().resetAll();
-                    ServiceRequestManager.getInstance().clearAll();
-                    BackendSyncManager.getInstance().resetBackend(null);
-                    refreshOrders();
-                    Toast.makeText(this, "Database cleaned! 0 orders, 0 active tables.", Toast.LENGTH_SHORT).show();
-                })
-                .setNegativeButton("Cancel", null)
-                .show();
-    }
+    // ==============================================================================
+    // STAFF MANUAL TIME EXTENSION & CHECKOUT DIALOGS
+    // ==============================================================================
 
+    // TO SHOW TABLE SELECTION DIALOG FOR STAFF-INITIATED TIME EXTENSIONS
     private void showStaffExtendTimeDialog() {
         String[] tables = new String[] { "Table 1", "Table 2", "Table 3", "Table 4", "Table 5" };
         new AlertDialog.Builder(this)
@@ -657,6 +750,7 @@ public class StaffActivity extends AppCompatActivity {
                 .show();
     }
 
+    // TO SHOW DURATION OPTIONS (+30m, +1h) FOR TABLE EXTENSION
     private void showStaffDurationDialog(String tableCode) {
         String[] durations = new String[] { "+30 Minutes (+₱180)", "+1 Hour (60 mins) (+₱300)" };
         long[] millis = new long[] { 30 * 60 * 1000L, 60 * 60 * 1000L };
@@ -688,6 +782,7 @@ public class StaffActivity extends AppCompatActivity {
                 .show();
     }
 
+    // TO SHOW TABLE SELECTION DIALOG FOR STAFF-INITIATED DIRECT CHECKOUT
     private void showStaffCheckoutDialog() {
         String[] tables = new String[] { "Table 1", "Table 2", "Table 3", "Table 4", "Table 5" };
         new AlertDialog.Builder(this)
@@ -706,6 +801,27 @@ public class StaffActivity extends AppCompatActivity {
                             })
                             .setNegativeButton("Cancel", null)
                             .show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    // ==============================================================================
+    // DATABASE RESET & CLEAR ACTIONS
+    // ==============================================================================
+
+    // TO DISPLAY CONFIRMATION MODAL BEFORE CLEARING ENTIRE RESTAURANT DATABASE
+    private void showClearDatabaseConfirmation() {
+        new AlertDialog.Builder(this)
+                .setTitle("Clear Database & Sessions")
+                .setMessage("Are you sure you want to reset all data?\n\nThis will remove all customer orders, reset dining timers, and return the system to a clean fresh state (0 customers / 0 orders).")
+                .setPositiveButton("Reset Everything", (dialog, which) -> {
+                    OrderRepository.getInstance().clearAll();
+                    TableTimerManager.getInstance().resetAll();
+                    ServiceRequestManager.getInstance().clearAll();
+                    BackendSyncManager.getInstance().resetBackend(null);
+                    refreshOrders();
+                    Toast.makeText(this, "Database cleaned! 0 orders, 0 active tables.", Toast.LENGTH_SHORT).show();
                 })
                 .setNegativeButton("Cancel", null)
                 .show();

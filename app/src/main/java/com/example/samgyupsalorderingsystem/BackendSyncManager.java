@@ -1,3 +1,11 @@
+/*
+ * Project: Samgyupsal Ordering System
+ * Package: com.example.samgyupsalorderingsystem
+ * Course: CC106 Application Development & Emerging Technologies
+ * Description: Manages real-time network synchronization with the central backend server.
+ * Author: Maew
+ */
+
 package com.example.samgyupsalorderingsystem;
 
 import android.os.Handler;
@@ -19,23 +27,33 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Manages real-time network sync with the central MS SQL CE / Somee / x10hosting backend.
+ * Manages real-time network sync with the central backend server.
  * Provides fallback to local in-memory state if server is offline.
+ * 
+ * @author Maew
  */
 public class BackendSyncManager {
 
-    private static final String TAG = "BackendSyncManager";
+    // ==============================================================================
+    // CONFIGURATION & CONSTANTS
+    // ==============================================================================
+    private static final String TAG = "BackendSyncManager"; // LOGCAT LOGGING TAG
 
-    // Connected to live cloud backend on x10hosting
+    // LIVE CLOUD BACKEND ENDPOINT AND API AUTHENTICATION KEY
     public static String BASE_URL = "https://cc106tsamgyup-orders.x10.mx";
     public static final String API_KEY = "samgyup-cc106-secure-token-2026";
 
-    private static BackendSyncManager instance;
-    private final ExecutorService executor = Executors.newSingleThreadExecutor();
-    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    // ==============================================================================
+    // SINGLETON INSTANCE & THREADING EXECUTORS
+    // ==============================================================================
+    private static BackendSyncManager instance;                           // SINGLETON INSTANCE
+    private final ExecutorService executor = Executors.newSingleThreadExecutor(); // BACKGROUND THREAD POOL FOR HTTP
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());       // UI THREAD DISPATCHER
 
+    // PRIVATE CONSTRUCTOR FOR SINGLETON PATTERN
     private BackendSyncManager() {}
 
+    // TO GET THE SINGLETON INSTANCE OF BACKEND SYNC MANAGER
     public static synchronized BackendSyncManager getInstance() {
         if (instance == null) {
             instance = new BackendSyncManager();
@@ -43,6 +61,7 @@ public class BackendSyncManager {
         return instance;
     }
 
+    // TO DYNAMICALLY UPDATE THE BASE URL (e.g. FOR LOCAL TESTING OR SERVER MIGRATION)
     public static void setBaseUrl(String url) {
         if (url != null && !url.trim().isEmpty()) {
             String clean = url.trim();
@@ -53,39 +72,62 @@ public class BackendSyncManager {
         }
     }
 
+    // ==============================================================================
+    // ASYNCHRONOUS CALLBACK INTERFACES
+    // ==============================================================================
+
+    // CALLBACK FOR TABLE TIMER SYNCHRONIZATION
     public interface TimerCallback {
         void onTimerSync(boolean started, long remainingMillis, String formattedTime, boolean expired);
     }
 
+    // CALLBACK FOR SINGLE TABLE OCCUPANCY VERIFICATION
     public interface TableOccupiedCallback {
         void onResult(boolean isOccupied);
     }
 
+    // CALLBACK FOR RETRIEVING ALL CURRENTLY OCCUPIED TABLES
     public interface OccupiedTablesCallback {
         void onResult(java.util.Set<String> occupiedTables);
     }
 
+    // ==============================================================================
+    // TABLE OCCUPANCY VERIFICATION
+    // ==============================================================================
+
+    /**
+     * TO CHECK IF A GIVEN TABLE IS OCCUPIED (FIRST ASKS SERVER, FALLS BACK TO LOCAL)
+     * 
+     * @param tableCode Designated table code
+     * @param callback Result listener returned on UI thread
+     */
     public void checkTableOccupied(String tableCode, TableOccupiedCallback callback) {
         executor.execute(() -> {
             boolean occupied = false;
             try {
+                // NORMALIZE AND URL-ENCODE TABLE NAME
                 String norm = AuthManager.formatTableCode(tableCode);
                 if (norm == null) norm = tableCode != null ? tableCode.trim() : "";
                 String encoded = java.net.URLEncoder.encode(norm, "UTF-8");
+
+                // QUERY SERVER OCCUPANCY ENDPOINT
                 String response = get(BASE_URL + "/api/tables/" + encoded + "/occupied");
                 if (response != null) {
                     JSONObject obj = new JSONObject(response);
                     occupied = obj.optBoolean("isOccupied", false);
                 } else {
+                    // FALLBACK TO LOCAL IN-MEMORY REPOSITORY AND TIMER STATE
                     occupied = OrderRepository.getInstance().hasInitialOrder(norm)
                             || (TableTimerManager.getInstance().isTimerStarted(norm) && !TableTimerManager.getInstance().isTableCheckedOut(norm));
                 }
             } catch (Exception e) {
+                // FALLBACK TO LOCAL IN-MEMORY STATE ON NETWORK EXCEPTION
                 String norm = AuthManager.formatTableCode(tableCode);
                 if (norm == null) norm = tableCode != null ? tableCode.trim() : "";
                 occupied = OrderRepository.getInstance().hasInitialOrder(norm)
                         || (TableTimerManager.getInstance().isTimerStarted(norm) && !TableTimerManager.getInstance().isTableCheckedOut(norm));
             }
+
             final boolean result = occupied;
             mainHandler.post(() -> {
                 if (callback != null) callback.onResult(result);
@@ -93,6 +135,11 @@ public class BackendSyncManager {
         });
     }
 
+    /**
+     * TO FETCH THE SET OF ALL OCCUPIED TABLE CODES FROM SERVER
+     * 
+     * @param callback Set listener returned on UI thread
+     */
     public void getOccupiedTables(OccupiedTablesCallback callback) {
         executor.execute(() -> {
             java.util.Set<String> set = new java.util.HashSet<>();
@@ -108,18 +155,27 @@ public class BackendSyncManager {
                     }
                 }
             } catch (Exception ignored) {}
+
             mainHandler.post(() -> {
                 if (callback != null) callback.onResult(set);
             });
         });
     }
 
+    // ==============================================================================
+    // ORDER SUBMISSION & SYNCHRONIZATION
+    // ==============================================================================
+
     /**
-     * Sends an order created by customer to the backend database.
+     * TO SEND A NEW CUSTOMER ORDER TO THE BACKEND DATABASE
+     * 
+     * @param order The BacksiteOrder to submit
+     * @param onComplete Optional runnable executed on UI thread when done
      */
     public void sendOrder(BacksiteOrder order, Runnable onComplete) {
         executor.execute(() -> {
             try {
+                // BUILD JSON PAYLOAD FOR ORDER
                 JSONObject json = new JSONObject();
                 json.put("orderId", order.getOrderId());
                 json.put("tableCode", order.getTableCode());
@@ -127,12 +183,14 @@ public class BackendSyncManager {
                 json.put("setMeal", order.getSetMeal());
                 json.put("isAddon", order.isAddon());
 
+                // ATTACH ITEMS ARRAY
                 JSONArray itemsArr = new JSONArray();
                 for (String it : order.getItems()) {
                     itemsArr.put(it);
                 }
                 json.put("items", itemsArr);
 
+                // POST TO BACKEND API
                 postJson(BASE_URL + "/api/orders", json.toString());
             } catch (Exception e) {
                 Log.w(TAG, "Failed to send order to backend (using local fallback): " + e.getMessage());
@@ -145,7 +203,9 @@ public class BackendSyncManager {
     }
 
     /**
-     * Polls the server to sync active orders in OrderRepository.
+     * TO POLL SERVER AND SYNCHRONIZE ACTIVE ORDERS WITH IN-MEMORY REPOSITORY
+     * 
+     * @param onComplete Completion listener on UI thread
      */
     public void syncOrders(Runnable onComplete) {
         executor.execute(() -> {
@@ -153,7 +213,8 @@ public class BackendSyncManager {
                 String response = get(BASE_URL + "/api/orders");
                 if (response != null) {
                     JSONArray arr = new JSONArray(response);
-                    // Update OrderRepository
+
+                    // UPDATE LOCAL ORDER REPOSITORY WITH SERVER DATA
                     for (int i = 0; i < arr.length(); i++) {
                         JSONObject obj = arr.getJSONObject(i);
                         String id = obj.optString("orderId");
@@ -171,6 +232,7 @@ public class BackendSyncManager {
                             }
                         }
 
+                        // CHECK EXISTING ORDER BY ID
                         BacksiteOrder existing = OrderRepository.getInstance().findById(id);
                         if (existing == null) {
                             BacksiteOrder newOrder = OrderRepository.getInstance().createOrderWithId(id, table, head, set, items, addon);
@@ -206,6 +268,11 @@ public class BackendSyncManager {
         });
     }
 
+    // ==============================================================================
+    // ORDER STATUS TRANSITIONS (KITCHEN & FLOOR WORKFLOW)
+    // ==============================================================================
+
+    // TO MARK ORDER AS READY FOR PICKUP ON SERVER
     public void markOrderReady(String orderId, Runnable onComplete) {
         executor.execute(() -> {
             try {
@@ -218,6 +285,7 @@ public class BackendSyncManager {
         });
     }
 
+    // TO MARK ORDER AS SERVED / DELIVERED TO TABLE ON SERVER
     public void markOrderDelivered(String orderId, Runnable onComplete) {
         executor.execute(() -> {
             try {
@@ -230,6 +298,16 @@ public class BackendSyncManager {
         });
     }
 
+    // ==============================================================================
+    // TABLE TIMER SYNCHRONIZATION & EXTENSIONS
+    // ==============================================================================
+
+    /**
+     * TO SYNC ACTIVE COUNTDOWN TIMER FOR A SPECIFIC TABLE
+     * 
+     * @param tableCode Designated table code
+     * @param callback Callback returning timer status
+     */
     public void syncTimer(String tableCode, TimerCallback callback) {
         executor.execute(() -> {
             try {
@@ -258,6 +336,7 @@ public class BackendSyncManager {
         });
     }
 
+    // TO SYNC TIMERS FOR ALL ACTIVE TABLES
     public void syncAllTimers(Runnable onComplete) {
         executor.execute(() -> {
             try {
@@ -287,6 +366,7 @@ public class BackendSyncManager {
         });
     }
 
+    // TO RESET A TABLE SESSION LOCALLY AND ON SERVER
     public void resetTableSession(String tableCode, Runnable onComplete) {
         TableTimerManager.getInstance().resetTable(tableCode);
         executor.execute(() -> {
@@ -300,6 +380,7 @@ public class BackendSyncManager {
         });
     }
 
+    // TO CHECK OUT A TABLE ON BACKEND DATABASE
     public void checkoutTableOnBackend(String tableCode, Runnable onComplete) {
         executor.execute(() -> {
             try {
@@ -312,6 +393,26 @@ public class BackendSyncManager {
         });
     }
 
+    // TO EXTEND TABLE DINING TIME (+15m, +30m, +1h) ON SERVER
+    public void extendTimer(String tableCode, long additionalMillis, Runnable onComplete) {
+        executor.execute(() -> {
+            try {
+                JSONObject json = new JSONObject();
+                json.put("additionalMillis", additionalMillis);
+                postJson(BASE_URL + "/api/tables/" + tableCode + "/extend", json.toString());
+            } catch (Exception e) {
+                Log.w(TAG, "extendTimer error: " + e.getMessage());
+            } finally {
+                if (onComplete != null) mainHandler.post(onComplete);
+            }
+        });
+    }
+
+    // ==============================================================================
+    // SERVICE REQUESTS & FLOOR CALLS
+    // ==============================================================================
+
+    // TO SEND A CUSTOMER SERVICE CALL OR BILL-OUT REQUEST TO SERVER
     public void sendRequest(String tableCode, String message, boolean isCheckout, int totalBill, Runnable onComplete) {
         executor.execute(() -> {
             try {
@@ -329,6 +430,7 @@ public class BackendSyncManager {
         });
     }
 
+    // TO SYNC ACTIVE SERVICE REQUESTS FROM SERVER
     public void syncRequests(Runnable onComplete) {
         executor.execute(() -> {
             try {
@@ -356,6 +458,7 @@ public class BackendSyncManager {
         });
     }
 
+    // TO DISMISS A COMPLETED SERVICE REQUEST
     public void dismissRequest(String id, Runnable onComplete) {
         executor.execute(() -> {
             try {
@@ -369,32 +472,11 @@ public class BackendSyncManager {
         });
     }
 
-    public void extendTimer(String tableCode, long additionalMillis, Runnable onComplete) {
-        executor.execute(() -> {
-            try {
-                JSONObject json = new JSONObject();
-                json.put("additionalMillis", additionalMillis);
-                postJson(BASE_URL + "/api/tables/" + tableCode + "/extend", json.toString());
-            } catch (Exception e) {
-                Log.w(TAG, "extendTimer error: " + e.getMessage());
-            } finally {
-                if (onComplete != null) mainHandler.post(onComplete);
-            }
-        });
-    }
+    // ==============================================================================
+    // PRICING & AUTH CONFIGURATION SYNCHRONIZATION
+    // ==============================================================================
 
-    public void resetBackend(Runnable onComplete) {
-        executor.execute(() -> {
-            try {
-                postJson(BASE_URL + "/api/reset", "{}");
-            } catch (Exception e) {
-                Log.w(TAG, "resetBackend error: " + e.getMessage());
-            } finally {
-                if (onComplete != null) mainHandler.post(onComplete);
-            }
-        });
-    }
-
+    // TO SYNC SET MEAL PRICING FROM BACKEND
     public void syncPricing(Runnable onComplete) {
         executor.execute(() -> {
             try {
@@ -414,6 +496,7 @@ public class BackendSyncManager {
         });
     }
 
+    // TO UPDATE SET MEAL PRICING ON BACKEND
     public void updatePricing(int a, int b, int c, Runnable onComplete) {
         executor.execute(() -> {
             try {
@@ -431,6 +514,7 @@ public class BackendSyncManager {
         });
     }
 
+    // TO SYNC STAFF AND ADMIN PASSKEYS FROM BACKEND
     public void syncAuth(Runnable onComplete) {
         executor.execute(() -> {
             try {
@@ -449,6 +533,7 @@ public class BackendSyncManager {
         });
     }
 
+    // TO UPDATE STAFF AND ADMIN PASSKEYS ON BACKEND
     public void updateAuth(String staffPass, String adminPass, Runnable onComplete) {
         executor.execute(() -> {
             try {
@@ -465,6 +550,29 @@ public class BackendSyncManager {
         });
     }
 
+    // TO RESET THE ENTIRE BACKEND DATABASE (USED BY ADMIN)
+    public void resetBackend(Runnable onComplete) {
+        executor.execute(() -> {
+            try {
+                postJson(BASE_URL + "/api/reset", "{}");
+            } catch (Exception e) {
+                Log.w(TAG, "resetBackend error: " + e.getMessage());
+            } finally {
+                if (onComplete != null) mainHandler.post(onComplete);
+            }
+        });
+    }
+
+    // ==============================================================================
+    // LOW-LEVEL HTTP NETWORK HELPER METHODS (GET & POST)
+    // ==============================================================================
+
+    /**
+     * TO EXECUTE AN HTTP GET REQUEST
+     * 
+     * @param urlStr Remote server URL endpoint
+     * @return String response body or null on failure
+     */
     private String get(String urlStr) throws Exception {
         URL url = new URL(urlStr);
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
@@ -487,6 +595,13 @@ public class BackendSyncManager {
         return null;
     }
 
+    /**
+     * TO EXECUTE AN HTTP POST REQUEST WITH JSON BODY
+     * 
+     * @param urlStr Remote server URL endpoint
+     * @param jsonBody JSON string payload
+     * @return String response body or null on failure
+     */
     private String postJson(String urlStr, String jsonBody) throws Exception {
         URL url = new URL(urlStr);
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
