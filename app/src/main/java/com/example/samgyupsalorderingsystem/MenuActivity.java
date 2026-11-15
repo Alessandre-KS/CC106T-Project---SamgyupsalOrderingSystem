@@ -617,7 +617,8 @@ public class MenuActivity extends AppCompatActivity {
 
     // TO DISPLAY BILL COMPUTATION SUMMARY BEFORE OFFICIAL CHECKOUT REQUEST
     private void showExitOrCheckoutDialog() {
-        // CALCULATE TOTAL BILL (HEADCOUNT * PRICE PER PAX + EXTENSION FEES)
+        // BILLING FORMULA: Base Package Charge = (Guest Headcount * Package Price per Pax)
+        // Grand Total = Base Package Charge + Accumulated Dining Time Extension Fees
         int pricePerPax = currentSet.getPricePerPax();
         int baseBill = headCount * pricePerPax;
         int extensionFee = TableTimerManager.getInstance().getExtensionFee(tableCode);

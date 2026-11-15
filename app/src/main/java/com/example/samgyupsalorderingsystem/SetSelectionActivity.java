@@ -355,10 +355,11 @@ public class SetSelectionActivity extends AppCompatActivity {
         cardSetC.setStrokeWidth(set == SetMeal.SET_C ? 4 : 1);
 
         // CALCULATE TOTAL ESTIMATED PRICE FOR PARTY
+        // Formula: Total Bill = Price Per Guest * Number of Guests (Headcount)
         int pricePerPax = set.getPricePerPax();
         int total = pricePerPax * headCount;
 
-        // DISPLAY SUMMARY LABELS
+        // DISPLAY SUMMARY LABELS (e.g. Set Meal A • ₱499 × 2 Pax = ₱998)
         if (tvSelectedSetLabel != null) {
             tvSelectedSetLabel.setText("Selected: " + set.getCode() + " (₱" + pricePerPax + " / pax)");
         }

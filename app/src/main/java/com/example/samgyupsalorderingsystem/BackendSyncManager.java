@@ -35,12 +35,14 @@ import java.util.concurrent.Executors;
 public class BackendSyncManager {
 
     // ==============================================================================
-    // CONFIGURATION & CONSTANTS
+    // CONFIGURATION & CLOUD MICROSERVICE ENDPOINTS
     // ==============================================================================
     private static final String TAG = "BackendSyncManager"; // LOGCAT LOGGING TAG
 
-    // LIVE CLOUD BACKEND ENDPOINT AND API AUTHENTICATION KEY
+    // CENTRAL REST API ENDPOINT HOSTED ON CLOUD SERVER FOR MULTI-DEVICE DATA SYNC
     public static String BASE_URL = "https://cc106tsamgyup-orders.x10.mx";
+
+    // API AUTHORIZATION TOKEN PASSED IN HTTP HEADERS (X-API-KEY) FOR ENDPOINT SECURITY
     public static final String API_KEY = "samgyup-cc106-secure-token-2026";
 
     // ==============================================================================
@@ -163,11 +165,13 @@ public class BackendSyncManager {
     }
 
     // ==============================================================================
-    // ORDER SUBMISSION & SYNCHRONIZATION
+    // ORDER SUBMISSION & DATABASE SYNCHRONIZATION
     // ==============================================================================
 
     /**
      * TO SEND A NEW CUSTOMER ORDER TO THE BACKEND DATABASE
+     * Sends order ticket to the [Orders] database table via REST POST endpoint /api/orders.
+     * Automatically falls back to thread-safe local OrderRepository if the device is offline.
      * 
      * @param order The BacksiteOrder to submit
      * @param onComplete Optional runnable executed on UI thread when done
@@ -204,6 +208,8 @@ public class BackendSyncManager {
 
     /**
      * TO POLL SERVER AND SYNCHRONIZE ACTIVE ORDERS WITH IN-MEMORY REPOSITORY
+     * Queries latest active tickets from [Orders] table via REST GET endpoint /api/orders.
+     * Updates kitchen KDS and floor pickup queues in real time across all devices.
      * 
      * @param onComplete Completion listener on UI thread
      */
@@ -304,6 +310,8 @@ public class BackendSyncManager {
 
     /**
      * TO SYNC ACTIVE COUNTDOWN TIMER FOR A SPECIFIC TABLE
+     * Queries [TableSessions] table via REST GET endpoint /api/tables/{tableCode}/timer.
+     * Synchronizes remaining countdown milliseconds across customer and staff screens.
      * 
      * @param tableCode Designated table code
      * @param callback Callback returning timer status
@@ -413,6 +421,8 @@ public class BackendSyncManager {
     // ==============================================================================
 
     // TO SEND A CUSTOMER SERVICE CALL OR BILL-OUT REQUEST TO SERVER
+    // Saves assistance notification to [ServiceRequests] table via /api/requests
+    // Triggers real-time alert banner on Floor Staff console
     public void sendRequest(String tableCode, String message, boolean isCheckout, int totalBill, Runnable onComplete) {
         executor.execute(() -> {
             try {

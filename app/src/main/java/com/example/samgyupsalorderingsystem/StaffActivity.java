@@ -467,9 +467,11 @@ public class StaffActivity extends AppCompatActivity {
             BackendSyncManager.getInstance().markOrderDelivered(order.getOrderId(), null);
             if (isInitial) {
                 // START 1-HOUR DINING TIMER UPON FIRST STARTER MEAL DELIVERY
+                // The 60-minute dining timer begins only when food reaches the table, ensuring guests receive their full dining time
                 TableTimerManager.getInstance().startTimer(order.getTableCode());
                 Toast.makeText(this, order.getTableCode() + " delivered! 1-hour dining timer officially started ⏱️", Toast.LENGTH_SHORT).show();
             } else {
+                // Refill add-on orders are served without altering or resetting the active table timer
                 Toast.makeText(this, "Add-on order delivered to " + order.getTableCode() + "!", Toast.LENGTH_SHORT).show();
             }
             refreshOrders();

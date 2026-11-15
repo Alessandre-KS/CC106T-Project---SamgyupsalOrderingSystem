@@ -24,9 +24,12 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class OrderRepository {
 
     // ==============================================================================
-    // SINGLETON INSTANCE & THREAD-SAFE STORAGE
+    // SINGLETON INSTANCE & THREAD-SAFE STORAGE (LOCAL REPOSITORY)
     // ==============================================================================
     private static OrderRepository instance;                             // SINGLETON INSTANCE
+
+    // CopyOnWriteArrayList ensures thread-safety when kitchen and floor staff update orders concurrently
+    // Serves as high-speed in-memory database cache and offline fallback
     private final List<BacksiteOrder> orders = new CopyOnWriteArrayList<>(); // THREAD-SAFE ORDER LIST
     private final AtomicInteger orderCounter = new AtomicInteger(1);      // ATOMIC COUNTER FOR ORDER IDS
 

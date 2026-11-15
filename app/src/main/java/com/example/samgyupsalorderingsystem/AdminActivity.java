@@ -217,6 +217,7 @@ public class AdminActivity extends AppCompatActivity {
     // ==============================================================================
 
     // TO RECALCULATE GROSS REVENUE, ACTIVE TABLES, AND COMPLETED ORDER COUNTS
+    // Formula: Total Sales = Sum of (Guests * Package Price) + Accumulated Time Extension Fees
     private void updateMetrics() {
         List<BacksiteOrder> orders = OrderRepository.getInstance().getAllOrders();
         Set<String> activeTables = new HashSet<>();
@@ -226,17 +227,18 @@ public class AdminActivity extends AppCompatActivity {
         // CALCULATE REVENUE FROM DISTINCT BILLED TABLES
         Set<String> billedTables = new HashSet<>();
         for (BacksiteOrder order : orders) {
-            // COUNT ACTIVE OCCUPIED TABLES
+            // COUNT ACTIVE OCCUPIED TABLES (Currently dining and not yet checked out)
             if (!TableTimerManager.getInstance().isTableCheckedOut(order.getTableCode()) && !order.isCheckedOut()) {
                 activeTables.add(order.getTableCode());
             }
 
-            // COUNT COMPLETED FOOD TICKETS
+            // COUNT COMPLETED FOOD TICKETS (Served to tables or checked out)
             if (order.isServed() || order.isCheckedOut()) {
                 completedOrders++;
             }
 
             // CALCULATE FINANCIAL SALES FROM STARTER PACKAGE AND EXTENSION CHARGES
+            // Only initial starter orders are billed; refill add-on orders are included in unlimited dining package
             if (!order.isAddon() && !billedTables.contains(order.getTableCode())) {
                 billedTables.add(order.getTableCode());
                 SetMeal set = SetMeal.fromString(order.getSetMeal());
