@@ -15,8 +15,10 @@ Application_User_Manual.html
 somee_deploy_package.zip
 *.zip
 backend_somee/publish/
+backend_somee/standalone/
 backend_somee/bin/
 backend_somee/obj/
+*.sdf
 *.lnk
 ~$*
 ~*
@@ -46,8 +48,10 @@ Application_User_Manual.html
 somee_deploy_package.zip
 *.zip
 backend_somee/publish/
+backend_somee/standalone/
 backend_somee/bin/
 backend_somee/obj/
+*.sdf
 *.lnk
 ~$*
 ~*
