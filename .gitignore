@@ -12,6 +12,11 @@ generate_qr_codes.py
 apply_logo_assets.py
 generate_user_manual.py
 Application_User_Manual.html
+somee_deploy_package.zip
+*.zip
+backend_somee/publish/
+backend_somee/bin/
+backend_somee/obj/
 *.lnk
 ~$*
 ~*
@@ -38,6 +43,11 @@ generate_qr_codes.py
 apply_logo_assets.py
 generate_user_manual.py
 Application_User_Manual.html
+somee_deploy_package.zip
+*.zip
+backend_somee/publish/
+backend_somee/bin/
+backend_somee/obj/
 *.lnk
 ~$*
 ~*
