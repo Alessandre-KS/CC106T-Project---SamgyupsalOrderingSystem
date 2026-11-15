@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Samgyupsal Ordering System - Table QR Codes</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+    body {
+      background: #f0f2f5;
+      padding: 40px 20px;
+      color: #333;
+    }
+    .header {
+      text-align: center;
+      margin-bottom: 30px;
+    }
+    .header h1 {
+      color: #b71c1c;
+      font-size: 28px;
+      margin-bottom: 8px;
+    }
+    .header p {
+      color: #666;
+      font-size: 15px;
+    }
+    .btn-print {
+      display: inline-block;
+      margin-top: 15px;
+      background: #b71c1c;
+      color: white;
+      padding: 10px 24px;
+      border-radius: 8px;
+      text-decoration: none;
+      font-weight: bold;
+      cursor: pointer;
+      border: none;
+      box-shadow: 0 4px 12px rgba(183, 28, 28, 0.25);
+    }
+    .btn-print:hover {
+      background: #8e0000;
+    }
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 30px;
+      justify-content: center;
+    }
+    .qr-card {
+      background: white;
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.08);
+      border: 1px solid #e0e0e0;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+    }
+    .card-banner {
+      background: linear-gradient(135deg, #b71c1c, #d32f2f);
+      color: white;
+      padding: 24px 16px;
+    }
+    .card-banner .sub {
+      font-size: 11px;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      opacity: 0.85;
+      margin-bottom: 6px;
+    }
+    .card-banner h2 {
+      font-size: 32px;
+      font-weight: 800;
+      letter-spacing: 1px;
+    }
+    .card-body {
+      padding: 30px 20px;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+    .qr-frame {
+      background: #ffffff;
+      padding: 16px;
+      border-radius: 12px;
+      border: 2px solid #f0f0f0;
+      box-shadow: inset 0 0 10px rgba(0,0,0,0.02);
+      display: inline-block;
+    }
+    .qr-frame img {
+      width: 230px;
+      height: 230px;
+      display: block;
+    }
+    .instructions {
+      margin-top: 20px;
+    }
+    .instructions .action {
+      font-weight: 700;
+      color: #b71c1c;
+      font-size: 16px;
+      margin-bottom: 4px;
+    }
+    .instructions .value {
+      font-family: monospace;
+      font-size: 14px;
+      background: #f8f9fa;
+      padding: 4px 10px;
+      border-radius: 6px;
+      display: inline-block;
+      color: #495057;
+      margin-top: 6px;
+      border: 1px solid #dee2e6;
+    }
+    .card-footer {
+      background: #fafafa;
+      border-top: 1px solid #f0f0f0;
+      padding: 14px;
+      font-size: 12px;
+      color: #888;
+    }
+    @media print {
+      body {
+        background: white;
+        padding: 0;
+      }
+      .btn-print, .header p {
+        display: none;
+      }
+      .container {
+        display: flex;
+        flex-direction: row;
+        justify-content: space-around;
+        gap: 15px;
+      }
+      .qr-card {
+        box-shadow: none;
+        border: 2px solid #ccc;
+        page-break-inside: avoid;
+        width: 31%;
+      }
+      .card-banner {
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <div class="header">
+    <h1>🥢 Samgyupsal Ordering System</h1>
+    <p>Official Table QR Code Cards • Ready to print or scan directly off screen</p>
+    <button class="btn-print" onclick="window.print()">🖨️ Print Table Cards (A4 / Standees)</button>
+  </div>
+
+  <div class="container">
+    <!-- TABLE 1 -->
+    <div class="qr-card">
+      <div class="card-banner">
+        <img src="logo.png" style="width: 70px; height: 70px; border-radius: 50%; background: white; padding: 4px; margin-bottom: 8px;" alt="Logo">
+        <div class="sub">Samgyupsal Dine-In</div>
+        <h2>TABLE 1</h2>
+      </div>
+      <div class="card-body">
+        <div class="qr-frame">
+          <img src="Table_1_raw_qr.png" alt="Table 1 QR Code">
+        </div>
+        <div class="instructions">
+          <div class="action">📱 Scan with App to Order</div>
+          <div class="value">Code: Table 1</div>
+        </div>
+      </div>
+      <div class="card-footer">
+        Place camera viewfinder over QR code
+      </div>
+    </div>
+
+    <!-- TABLE 2 -->
+    <div class="qr-card">
+      <div class="card-banner">
+        <img src="logo.png" style="width: 70px; height: 70px; border-radius: 50%; background: white; padding: 4px; margin-bottom: 8px;" alt="Logo">
+        <div class="sub">Samgyupsal Dine-In</div>
+        <h2>TABLE 2</h2>
+      </div>
+      <div class="card-body">
+        <div class="qr-frame">
+          <img src="Table_2_raw_qr.png" alt="Table 2 QR Code">
+        </div>
+        <div class="instructions">
+          <div class="action">📱 Scan with App to Order</div>
+          <div class="value">Code: Table 2</div>
+        </div>
+      </div>
+      <div class="card-footer">
+        Place camera viewfinder over QR code
+      </div>
+    </div>
+
+    <!-- TABLE 3 -->
+    <div class="qr-card">
+      <div class="card-banner">
+        <img src="logo.png" style="width: 70px; height: 70px; border-radius: 50%; background: white; padding: 4px; margin-bottom: 8px;" alt="Logo">
+        <div class="sub">Samgyupsal Dine-In</div>
+        <h2>TABLE 3</h2>
+      </div>
+      <div class="card-body">
+        <div class="qr-frame">
+          <img src="Table_3_raw_qr.png" alt="Table 3 QR Code">
+        </div>
+        <div class="instructions">
+          <div class="action">📱 Scan with App to Order</div>
+          <div class="value">Code: Table 3</div>
+        </div>
+      </div>
+      <div class="card-footer">
+        Place camera viewfinder over QR code
+      </div>
+    </div>
+  </div>
+
+</body>
+</html>

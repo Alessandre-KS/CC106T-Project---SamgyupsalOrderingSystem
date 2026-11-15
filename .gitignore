@@ -8,6 +8,8 @@ pictures/
 *.pdf
 *SSMS*
 generate_doc.py
+generate_qr_codes.py
+apply_logo_assets.py
 *.lnk
 ~$*
 /.idea/caches
@@ -29,5 +31,7 @@ pictures/
 *.pdf
 *SSMS*
 generate_doc.py
+generate_qr_codes.py
+apply_logo_assets.py
 *.lnk
 ~$*
