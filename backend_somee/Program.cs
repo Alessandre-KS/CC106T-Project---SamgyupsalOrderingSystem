@@ -26,6 +26,7 @@ using (var connection = new SqliteConnection(connectionString))
             order_id TEXT PRIMARY KEY,
             table_code TEXT NOT NULL,
             head_count INTEGER NOT NULL,
+            discount_count INTEGER NOT NULL DEFAULT 0,
             set_meal TEXT NOT NULL,
             items_json TEXT NOT NULL,
             is_addon INTEGER NOT NULL,
@@ -38,7 +39,9 @@ using (var connection = new SqliteConnection(connectionString))
             timer_started INTEGER NOT NULL,
             start_time INTEGER NOT NULL,
             expiry_time INTEGER NOT NULL,
-            is_checked_out INTEGER NOT NULL DEFAULT 0
+            is_checked_out INTEGER NOT NULL DEFAULT 0,
+            is_paused INTEGER NOT NULL DEFAULT 0,
+            paused_remaining_ms INTEGER NOT NULL DEFAULT 0
         );
 
         CREATE TABLE IF NOT EXISTS ServiceRequests (
@@ -74,6 +77,27 @@ using (var connection = new SqliteConnection(connectionString))
         altCmd.ExecuteNonQuery();
     }
     catch { }
+    try
+    {
+        var altCmd2 = connection.CreateCommand();
+        altCmd2.CommandText = "ALTER TABLE Orders ADD COLUMN discount_count INTEGER NOT NULL DEFAULT 0;";
+        altCmd2.ExecuteNonQuery();
+    }
+    catch { }
+    try
+    {
+        var altCmd3 = connection.CreateCommand();
+        altCmd3.CommandText = "ALTER TABLE TableSessions ADD COLUMN is_paused INTEGER NOT NULL DEFAULT 0;";
+        altCmd3.ExecuteNonQuery();
+    }
+    catch { }
+    try
+    {
+        var altCmd4 = connection.CreateCommand();
+        altCmd4.CommandText = "ALTER TABLE TableSessions ADD COLUMN paused_remaining_ms INTEGER NOT NULL DEFAULT 0;";
+        altCmd4.ExecuteNonQuery();
+    }
+    catch { }
 }
 
 app.MapGet("/", () => Results.Ok(new { 
@@ -105,7 +129,7 @@ app.MapGet("/api/orders", () =>
     using var conn = new SqliteConnection(connectionString);
     conn.Open();
     var cmd = conn.CreateCommand();
-    cmd.CommandText = "SELECT order_id, table_code, head_count, set_meal, items_json, is_addon, status, created_at FROM Orders ORDER BY created_at ASC";
+    cmd.CommandText = "SELECT order_id, table_code, head_count, set_meal, items_json, is_addon, status, created_at, discount_count FROM Orders ORDER BY created_at ASC";
     using var reader = cmd.ExecuteReader();
     while (reader.Read())
     {
@@ -120,7 +144,8 @@ app.MapGet("/api/orders", () =>
             items = items,
             isAddon = reader.GetInt32(5) == 1,
             status = reader.GetString(6),
-            createdAt = reader.GetInt64(7)
+            createdAt = reader.GetInt64(7),
+            discountCount = reader.IsDBNull(8) ? 0 : reader.GetInt32(8)
         });
     }
     return Results.Ok(orders);
@@ -137,6 +162,7 @@ app.MapPost("/api/orders", async (HttpRequest request) =>
     string orderId = root.TryGetProperty("orderId", out var pId) ? pId.GetString() ?? "" : "";
     string tableCode = root.TryGetProperty("tableCode", out var pTc) ? pTc.GetString() ?? "" : "";
     int headCount = root.TryGetProperty("headCount", out var pHc) ? pHc.GetInt32() : 2;
+    int discountCount = root.TryGetProperty("discountCount", out var pDc) ? pDc.GetInt32() : 0;
     string setMeal = root.TryGetProperty("setMeal", out var pSm) ? pSm.GetString() ?? "" : "";
     bool isAddon = root.TryGetProperty("isAddon", out var pIa) && pIa.GetBoolean();
     
@@ -182,12 +208,13 @@ app.MapPost("/api/orders", async (HttpRequest request) =>
 
     var insertCmd = conn.CreateCommand();
     insertCmd.CommandText = @"
-        INSERT OR REPLACE INTO Orders (order_id, table_code, head_count, set_meal, items_json, is_addon, status, created_at)
-        VALUES (@id, @table, @head, @set, @items, @addon, 'PREPARING', @now);
+        INSERT OR REPLACE INTO Orders (order_id, table_code, head_count, discount_count, set_meal, items_json, is_addon, status, created_at)
+        VALUES (@id, @table, @head, @discount, @set, @items, @addon, 'PREPARING', @now);
     ";
     insertCmd.Parameters.AddWithValue("@id", orderId);
     insertCmd.Parameters.AddWithValue("@table", tableCode);
     insertCmd.Parameters.AddWithValue("@head", headCount);
+    insertCmd.Parameters.AddWithValue("@discount", discountCount);
     insertCmd.Parameters.AddWithValue("@set", setMeal);
     insertCmd.Parameters.AddWithValue("@items", itemsJson);
     insertCmd.Parameters.AddWithValue("@addon", isAddon ? 1 : 0);
@@ -249,9 +276,9 @@ app.MapPost("/api/orders/{id}/deliver", (string id) =>
         long oneHour = 60 * 60 * 1000L;
         var timerCmd = conn.CreateCommand();
         timerCmd.CommandText = @"
-            INSERT INTO TableSessions (table_code, timer_started, start_time, expiry_time, is_checked_out)
-            VALUES (@table, 1, @now, @expiry, 0)
-            ON CONFLICT(table_code) DO UPDATE SET timer_started = 1, start_time = @now, expiry_time = @expiry, is_checked_out = 0;
+            INSERT INTO TableSessions (table_code, timer_started, start_time, expiry_time, is_checked_out, is_paused, paused_remaining_ms)
+            VALUES (@table, 1, @now, @expiry, 0, 0, 0)
+            ON CONFLICT(table_code) DO UPDATE SET timer_started = 1, start_time = @now, expiry_time = @expiry, is_checked_out = 0, is_paused = 0, paused_remaining_ms = 0;
         ";
         timerCmd.Parameters.AddWithValue("@table", tableCode.ToUpperInvariant());
         timerCmd.Parameters.AddWithValue("@now", now);
@@ -269,7 +296,7 @@ app.MapGet("/api/tables/{table}/timer", (string table) =>
     using var conn = new SqliteConnection(connectionString);
     conn.Open();
     var cmd = conn.CreateCommand();
-    cmd.CommandText = "SELECT timer_started, start_time, expiry_time, is_checked_out FROM TableSessions WHERE UPPER(table_code) = @table";
+    cmd.CommandText = "SELECT timer_started, start_time, expiry_time, is_checked_out, is_paused, paused_remaining_ms FROM TableSessions WHERE UPPER(table_code) = @table";
     cmd.Parameters.AddWithValue("@table", norm);
     using var reader = cmd.ExecuteReader();
     
@@ -279,8 +306,10 @@ app.MapGet("/api/tables/{table}/timer", (string table) =>
         bool started = reader.GetInt32(0) == 1;
         long expiry = reader.GetInt64(2);
         bool checkedOut = reader.GetInt32(3) == 1;
-        long remaining = Math.Max(0, expiry - now);
-        bool expired = started && remaining <= 0;
+        bool isPaused = !reader.IsDBNull(4) && reader.GetInt32(4) == 1;
+        long pausedRem = reader.IsDBNull(5) ? 0L : reader.GetInt64(5);
+        long remaining = isPaused ? Math.Max(0, pausedRem) : Math.Max(0, expiry - now);
+        bool expired = !isPaused && started && remaining <= 0;
         long totalSecs = remaining / 1000;
         string formatted = $"{totalSecs / 60:D2}:{totalSecs % 60:D2}";
         return Results.Ok(new
@@ -290,7 +319,8 @@ app.MapGet("/api/tables/{table}/timer", (string table) =>
             remainingMillis = remaining,
             formattedTime = formatted,
             isExpired = expired,
-            isCheckedOut = checkedOut
+            isCheckedOut = checkedOut,
+            isPaused = isPaused
         });
     }
 
@@ -301,7 +331,8 @@ app.MapGet("/api/tables/{table}/timer", (string table) =>
         remainingMillis = 3600000L,
         formattedTime = "60:00",
         isExpired = false,
-        isCheckedOut = false
+        isCheckedOut = false,
+        isPaused = false
     });
 });
 
@@ -311,7 +342,7 @@ app.MapGet("/api/tables/timers", () =>
     using var conn = new SqliteConnection(connectionString);
     conn.Open();
     var cmd = conn.CreateCommand();
-    cmd.CommandText = "SELECT table_code, timer_started, start_time, expiry_time, is_checked_out FROM TableSessions";
+    cmd.CommandText = "SELECT table_code, timer_started, start_time, expiry_time, is_checked_out, is_paused, paused_remaining_ms FROM TableSessions";
     using var reader = cmd.ExecuteReader();
     var list = new List<object>();
     long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -321,8 +352,10 @@ app.MapGet("/api/tables/timers", () =>
         bool started = reader.GetInt32(1) == 1;
         long expiry = reader.GetInt64(3);
         bool checkedOut = reader.GetInt32(4) == 1;
-        long remaining = Math.Max(0, expiry - now);
-        bool expired = started && remaining <= 0;
+        bool isPaused = !reader.IsDBNull(5) && reader.GetInt32(5) == 1;
+        long pausedRem = reader.IsDBNull(6) ? 0L : reader.GetInt64(6);
+        long remaining = isPaused ? Math.Max(0, pausedRem) : Math.Max(0, expiry - now);
+        bool expired = !isPaused && started && remaining <= 0;
         long totalSecs = remaining / 1000;
         string formatted = $"{totalSecs / 60:D2}:{totalSecs % 60:D2}";
         list.Add(new
@@ -332,7 +365,8 @@ app.MapGet("/api/tables/timers", () =>
             remainingMillis = remaining,
             formattedTime = formatted,
             isExpired = expired,
-            isCheckedOut = checkedOut
+            isCheckedOut = checkedOut,
+            isPaused = isPaused
         });
     }
     return Results.Ok(list);
@@ -396,9 +430,9 @@ app.MapPost("/api/tables/{table}/checkout", (string table) =>
 
     var sessCmd = conn.CreateCommand();
     sessCmd.CommandText = @"
-        INSERT INTO TableSessions (table_code, timer_started, start_time, expiry_time, is_checked_out)
-        VALUES (@table, 1, @now, 0, 1)
-        ON CONFLICT(table_code) DO UPDATE SET is_checked_out = 1, expiry_time = 0;
+        INSERT INTO TableSessions (table_code, timer_started, start_time, expiry_time, is_checked_out, is_paused, paused_remaining_ms)
+        VALUES (@table, 1, @now, 0, 1, 0, 0)
+        ON CONFLICT(table_code) DO UPDATE SET is_checked_out = 1, expiry_time = 0, is_paused = 0, paused_remaining_ms = 0;
     ";
     sessCmd.Parameters.AddWithValue("@table", norm);
     sessCmd.Parameters.AddWithValue("@now", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
@@ -522,29 +556,45 @@ app.MapPost("/api/tables/{table}/extend", async (string table, HttpRequest reque
     conn.Open();
 
     var checkCmd = conn.CreateCommand();
-    checkCmd.CommandText = "SELECT expiry_time FROM TableSessions WHERE UPPER(table_code) = @table";
+    checkCmd.CommandText = "SELECT expiry_time, is_paused, paused_remaining_ms FROM TableSessions WHERE UPPER(table_code) = @table";
     checkCmd.Parameters.AddWithValue("@table", norm);
-    var existingExpiry = checkCmd.ExecuteScalar();
+    using var exReader = checkCmd.ExecuteReader();
 
-    if (existingExpiry != null)
+    if (exReader.Read())
     {
-        long currExp = (long)existingExpiry;
-        long baseTime = Math.Max(now, currExp);
-        long newExp = baseTime + addedMillis;
+        long currExp = exReader.GetInt64(0);
+        bool isPaused = !exReader.IsDBNull(1) && exReader.GetInt32(1) == 1;
+        long pausedRem = exReader.IsDBNull(2) ? 0L : exReader.GetInt64(2);
+        exReader.Close();
 
-        var updateCmd = conn.CreateCommand();
-        updateCmd.CommandText = "UPDATE TableSessions SET expiry_time = @newExp WHERE UPPER(table_code) = @table";
-        updateCmd.Parameters.AddWithValue("@newExp", newExp);
-        updateCmd.Parameters.AddWithValue("@table", norm);
-        updateCmd.ExecuteNonQuery();
+        if (isPaused)
+        {
+            var updateCmd = conn.CreateCommand();
+            updateCmd.CommandText = "UPDATE TableSessions SET paused_remaining_ms = @newRem WHERE UPPER(table_code) = @table";
+            updateCmd.Parameters.AddWithValue("@newRem", Math.Max(0, pausedRem) + addedMillis);
+            updateCmd.Parameters.AddWithValue("@table", norm);
+            updateCmd.ExecuteNonQuery();
+        }
+        else
+        {
+            long baseTime = Math.Max(now, currExp);
+            long newExp = baseTime + addedMillis;
+
+            var updateCmd = conn.CreateCommand();
+            updateCmd.CommandText = "UPDATE TableSessions SET expiry_time = @newExp WHERE UPPER(table_code) = @table";
+            updateCmd.Parameters.AddWithValue("@newExp", newExp);
+            updateCmd.Parameters.AddWithValue("@table", norm);
+            updateCmd.ExecuteNonQuery();
+        }
     }
     else
     {
+        exReader.Close();
         long newExp = now + 3600000L + addedMillis;
         var insertCmd = conn.CreateCommand();
         insertCmd.CommandText = @"
-            INSERT INTO TableSessions (table_code, timer_started, start_time, expiry_time)
-            VALUES (@table, 1, @now, @newExp);
+            INSERT INTO TableSessions (table_code, timer_started, start_time, expiry_time, is_checked_out, is_paused, paused_remaining_ms)
+            VALUES (@table, 1, @now, @newExp, 0, 0, 0);
         ";
         insertCmd.Parameters.AddWithValue("@table", norm);
         insertCmd.Parameters.AddWithValue("@now", now);
@@ -553,6 +603,60 @@ app.MapPost("/api/tables/{table}/extend", async (string table, HttpRequest reque
     }
 
     return Results.Ok(new { success = true, tableCode = table, addedMillis });
+});
+
+// 7b. POST /api/tables/{table}/pause
+app.MapPost("/api/tables/{table}/pause", (string table) =>
+{
+    string norm = table.Trim().ToUpperInvariant();
+    long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    using var conn = new SqliteConnection(connectionString);
+    conn.Open();
+
+    var checkCmd = conn.CreateCommand();
+    checkCmd.CommandText = "SELECT expiry_time, is_paused, paused_remaining_ms FROM TableSessions WHERE UPPER(table_code) = @table";
+    checkCmd.Parameters.AddWithValue("@table", norm);
+    using var reader = checkCmd.ExecuteReader();
+    if (!reader.Read())
+    {
+        return Results.Ok(new { success = false, tableCode = table, isPaused = false });
+    }
+    long expiry = reader.GetInt64(0);
+    bool alreadyPaused = !reader.IsDBNull(1) && reader.GetInt32(1) == 1;
+    long remaining = alreadyPaused ? (reader.IsDBNull(2) ? 0L : reader.GetInt64(2)) : Math.Max(0, expiry - now);
+    reader.Close();
+
+    var updateCmd = conn.CreateCommand();
+    updateCmd.CommandText = "UPDATE TableSessions SET is_paused = 1, paused_remaining_ms = @rem WHERE UPPER(table_code) = @table";
+    updateCmd.Parameters.AddWithValue("@rem", remaining);
+    updateCmd.Parameters.AddWithValue("@table", norm);
+    updateCmd.ExecuteNonQuery();
+
+    return Results.Ok(new { success = true, tableCode = table, isPaused = true, remainingMillis = remaining });
+});
+
+// 7c. POST /api/tables/{table}/resume
+app.MapPost("/api/tables/{table}/resume", (string table) =>
+{
+    string norm = table.Trim().ToUpperInvariant();
+    long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    using var conn = new SqliteConnection(connectionString);
+    conn.Open();
+
+    var checkCmd = conn.CreateCommand();
+    checkCmd.CommandText = "SELECT paused_remaining_ms FROM TableSessions WHERE UPPER(table_code) = @table";
+    checkCmd.Parameters.AddWithValue("@table", norm);
+    var remObj = checkCmd.ExecuteScalar();
+    long remaining = remObj != null ? Convert.ToInt64(remObj) : 0L;
+    long newExp = now + Math.Max(0, remaining);
+
+    var updateCmd = conn.CreateCommand();
+    updateCmd.CommandText = "UPDATE TableSessions SET is_paused = 0, paused_remaining_ms = 0, expiry_time = @exp WHERE UPPER(table_code) = @table";
+    updateCmd.Parameters.AddWithValue("@exp", newExp);
+    updateCmd.Parameters.AddWithValue("@table", norm);
+    updateCmd.ExecuteNonQuery();
+
+    return Results.Ok(new { success = true, tableCode = table, isPaused = false, remainingMillis = remaining });
 });
 
 // 8. POST /api/reset
@@ -663,6 +767,35 @@ app.MapPost("/api/config/auth", async (HttpRequest request) =>
     cmd.ExecuteNonQuery();
 
     return Results.Ok(new { success = true, staffPasskey = staffPass, adminPasskey = adminPass });
+});
+
+// 11. GET /api/config/menu (Availability, Custom Items/Sets, Table Zones/Limits)
+app.MapGet("/api/config/menu", () =>
+{
+    using var conn = new SqliteConnection(connectionString);
+    conn.Open();
+    var cmd = conn.CreateCommand();
+    cmd.CommandText = "SELECT config_value FROM AppConfig WHERE config_key = 'restaurant_config'";
+    var val = cmd.ExecuteScalar() as string;
+    if (!string.IsNullOrEmpty(val))
+    {
+        return Results.Content(val, "application/json");
+    }
+    return Results.Ok(new { status = "default" });
+});
+
+// 11b. POST /api/config/menu
+app.MapPost("/api/config/menu", async (HttpRequest request) =>
+{
+    using var reader = new StreamReader(request.Body);
+    var body = await reader.ReadToEndAsync();
+    using var conn = new SqliteConnection(connectionString);
+    conn.Open();
+    var cmd = conn.CreateCommand();
+    cmd.CommandText = "INSERT OR REPLACE INTO AppConfig (config_key, config_value) VALUES ('restaurant_config', @val)";
+    cmd.Parameters.AddWithValue("@val", string.IsNullOrEmpty(body) ? "{}" : body);
+    cmd.ExecuteNonQuery();
+    return Results.Ok(new { success = true });
 });
 
 app.Run("http://0.0.0.0:5000");

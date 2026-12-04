@@ -39,6 +39,7 @@ public class BacksiteOrder {
     private final String orderId;     // UNIQUE IDENTIFIER (e.g. "ORD-Table1-001")
     private final String tableCode;   // TABLE ASSIGNMENT (e.g. "Table 1")
     private final int headCount;      // NUMBER OF DINERS / HEADCOUNT
+    private int discountCount;        // NUMBER OF VERIFIED PWD / SENIOR CITIZEN GUESTS
     private final String setMeal;     // MEAL PACKAGE NAME (e.g. "SET MEAL A")
     private final List<String> items; // LIST OF MEAT CUTS, SIDES, AND DRINKS
     private final boolean isAddon;    // TRUE IF REFILL/ADDON, FALSE IF INITIAL MEAL
@@ -60,9 +61,15 @@ public class BacksiteOrder {
 
     // FULL CONSTRUCTOR WITH HEADCOUNT, SET, ITEMS, AND ORDER TYPE
     public BacksiteOrder(String orderId, String tableCode, int headCount, String setMeal, List<String> items, boolean isAddon) {
+        this(orderId, tableCode, headCount, setMeal, items, isAddon, 0);
+    }
+
+    // FULL CONSTRUCTOR WITH PWD / SENIOR DISCOUNT GUEST COUNT
+    public BacksiteOrder(String orderId, String tableCode, int headCount, String setMeal, List<String> items, boolean isAddon, int discountCount) {
         this.orderId = orderId;
         this.tableCode = tableCode;
         this.headCount = Math.max(1, headCount);
+        this.discountCount = Math.max(0, Math.min(this.headCount, discountCount));
         this.setMeal = setMeal;
         this.items = items;
         this.isAddon = isAddon;
@@ -78,9 +85,25 @@ public class BacksiteOrder {
         return headCount;
     }
 
+    // TO GET NUMBER OF PWD / SENIOR CITIZEN GUESTS ELIGIBLE FOR 20% DISCOUNT
+    public int getDiscountCount() {
+        return discountCount;
+    }
+
+    // TO ALLOW STAFF TO ADJUST OR REJECT UNVERIFIED PWD / SENIOR DISCOUNT CLAIMS AT CHECKOUT
+    public void setDiscountCount(int discountCount) {
+        this.discountCount = Math.max(0, Math.min(this.headCount, discountCount));
+    }
+
     // TO GET FORMATTED TABLE BANNER STRING
     public String getTableDisplay() {
         return tableCode + " (" + headCount + " Pax)";
+    }
+
+    // TO GET ZONE-ENRICHED TABLE BANNER STRING FOR STAFF/ADMIN DISPLAY
+    public String getRichTableDisplay() {
+        String zoneName = RestaurantConfigManager.getInstance().getTableDisplayName(tableCode);
+        return zoneName + " (" + headCount + " Pax)";
     }
 
     // TO CHECK IF THIS TICKET IS A REFILL ADD-ON

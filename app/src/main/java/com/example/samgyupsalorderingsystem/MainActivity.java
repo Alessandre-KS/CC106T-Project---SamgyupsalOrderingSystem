@@ -113,6 +113,9 @@ public class MainActivity extends AppCompatActivity {
             controller.setAppearanceLightNavigationBars(true);
         }
 
+        // INITIALIZE DYNAMIC CONFIG STORAGE
+        RestaurantConfigManager.getInstance().init(getApplicationContext());
+
         // INITIALIZE ALL UI VIEWS AND EVENT LISTENERS
         initViews();
         setupRoleToggle();
@@ -124,9 +127,10 @@ public class MainActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         
-        // SYNC LATEST PRICING AND AUTH CREDENTIALS FROM SERVER
+        // SYNC LATEST PRICING, MENU CONFIG, AND AUTH CREDENTIALS FROM SERVER
         BackendSyncManager.getInstance().syncPricing(null);
         BackendSyncManager.getInstance().syncAuth(null);
+        BackendSyncManager.getInstance().syncMenuConfig(this::updateAllChips);
         
         // SYNC ACTIVE ORDERS AND REFRESH OCCUPIED TABLE BADGES
         BackendSyncManager.getInstance().syncOrders(this::refreshOccupiedTables);
@@ -280,6 +284,17 @@ public class MainActivity extends AppCompatActivity {
         updateChip(chipTable1, "Table 1", formatted, currentOccupiedSet);
         updateChip(chipTable2, "Table 2", formatted, currentOccupiedSet);
         updateChip(chipTable3, "Table 3", formatted, currentOccupiedSet);
+
+        if (tilHeadCount != null) {
+            if (formatted != null && !formatted.isEmpty()) {
+                int max = RestaurantConfigManager.getInstance().getMaxGuestsForTable(formatted);
+                String zone = RestaurantConfigManager.getInstance().getTableZone(formatted);
+                tilHeadCount.setHelperText("Max " + max + " pax (" + zone + ")");
+            } else {
+                tilHeadCount.setHelperText("Max depends on zone");
+            }
+            tilHeadCount.setError(null);
+        }
     }
 
     // TO UPDATE INDIVIDUAL CHIP VISUAL APPEARANCE BASED ON OCCUPANCY AND SELECTION
@@ -288,8 +303,13 @@ public class MainActivity extends AppCompatActivity {
         boolean isOccupied = occupiedSet != null && occupiedSet.contains(tableCode.toUpperCase(java.util.Locale.US));
         boolean isSelected = tableCode.equalsIgnoreCase(selectedFormatted);
 
-        // SET CHIP LABEL
-        String text = isOccupied ? tableCode + " (Occupied)" : tableCode;
+        RestaurantConfigManager cfg = RestaurantConfigManager.getInstance();
+        String zone = cfg.getTableZone(tableCode);
+        int maxPax = cfg.getMaxGuestsForTable(tableCode);
+
+        // SET COMPACT 2-LINE CHIP LABEL WITH ZONE & MAX CAPACITY
+        String statusSuffix = isOccupied ? " • Occ" : "";
+        String text = tableCode + statusSuffix + "\n" + zone + " (Max " + maxPax + ")";
         chip.setText(text);
 
         // APPLY SELECTED HIGHLIGHT OR OUTLINE STYLING
@@ -352,11 +372,13 @@ public class MainActivity extends AppCompatActivity {
         BackendSyncManager.getInstance().syncOrders(() -> {
             if (btnProceedMenu != null) btnProceedMenu.setEnabled(true);
             BacksiteOrder order = OrderRepository.getInstance().getActiveInitialOrder(formatted);
-            SetMeal setMeal = SetMeal.SET_A;
+            String setMealCode = "SET_A";
             int headCount = 2;
+            int discountCount = 0;
             if (order != null) {
-                setMeal = SetMeal.fromString(order.getSetMeal());
+                setMealCode = order.getSetMeal();
                 headCount = order.getHeadCount();
+                discountCount = order.getDiscountCount();
             } else if (etHeadCount != null && etHeadCount.getText() != null) {
                 try {
                     headCount = Math.max(1, Integer.parseInt(etHeadCount.getText().toString().trim()));
@@ -367,7 +389,8 @@ public class MainActivity extends AppCompatActivity {
             Intent intent = new Intent(this, MenuActivity.class);
             intent.putExtra(MenuActivity.EXTRA_TABLE_CODE, formatted);
             intent.putExtra(MenuActivity.EXTRA_HEAD_COUNT, headCount);
-            intent.putExtra(MenuActivity.EXTRA_SET_MEAL, setMeal.name());
+            intent.putExtra(MenuActivity.EXTRA_DISCOUNT_COUNT, discountCount);
+            intent.putExtra(MenuActivity.EXTRA_SET_MEAL, setMealCode);
             intent.putExtra(MenuActivity.EXTRA_HAS_ORDERED, true);
             startActivity(intent);
         });
@@ -375,12 +398,33 @@ public class MainActivity extends AppCompatActivity {
 
     // TO START A BRAND NEW DINING SESSION (OPENS SET SELECTION)
     private void navigateToMenu(String formatted) {
+        int maxGuests = RestaurantConfigManager.getInstance().getMaxGuestsForTable(formatted);
+        String displayName = RestaurantConfigManager.getInstance().getTableDisplayName(formatted);
         int pax = 2;
         if (etHeadCount != null && etHeadCount.getText() != null) {
+            String rawPax = etHeadCount.getText().toString().trim();
+            if (rawPax.isEmpty()) {
+                tilHeadCount.setError("Please enter number of guests (1–" + maxGuests + ")");
+                return;
+            }
             try {
-                pax = Math.max(1, Integer.parseInt(etHeadCount.getText().toString().trim()));
-            } catch (NumberFormatException ignored) {}
+                pax = Integer.parseInt(rawPax);
+            } catch (NumberFormatException e) {
+                tilHeadCount.setError("Enter a valid guest number");
+                return;
+            }
         }
+
+        if (pax < 1) {
+            tilHeadCount.setError("Minimum 1 guest required");
+            return;
+        }
+        if (pax > maxGuests) {
+            tilHeadCount.setError("Limit exceeded! Max " + maxGuests + " guests for " + displayName);
+            Toast.makeText(this, "Table limit reached: Max " + maxGuests + " guests for " + displayName, Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (tilHeadCount != null) tilHeadCount.setError(null);
 
         // RESET TIMER AND SESSION FOR BRAND NEW DINING PARTY
         TableTimerManager.getInstance().resetTable(formatted);

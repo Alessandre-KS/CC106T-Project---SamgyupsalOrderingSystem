@@ -38,6 +38,7 @@ $pdo->exec("
         order_id VARCHAR(50) PRIMARY KEY,
         table_code VARCHAR(50) NOT NULL,
         head_count INT NOT NULL,
+        discount_count INT NOT NULL DEFAULT 0,
         set_meal VARCHAR(50) NOT NULL,
         items_json TEXT NOT NULL,
         is_addon INT NOT NULL,
@@ -50,7 +51,9 @@ $pdo->exec("
         timer_started INT NOT NULL,
         start_time BIGINT NOT NULL,
         expiry_time BIGINT NOT NULL,
-        is_checked_out INT NOT NULL DEFAULT 0
+        is_checked_out INT NOT NULL DEFAULT 0,
+        is_paused INT NOT NULL DEFAULT 0,
+        paused_remaining_ms BIGINT NOT NULL DEFAULT 0
     );
 
     CREATE TABLE IF NOT EXISTS ServiceRequests (
@@ -75,6 +78,9 @@ $pdo->exec("
 
 // Upgrade schema if needed
 try { $pdo->exec("ALTER TABLE TableSessions ADD COLUMN is_checked_out INT NOT NULL DEFAULT 0"); } catch (Exception $e) {}
+try { $pdo->exec("ALTER TABLE Orders ADD COLUMN discount_count INT NOT NULL DEFAULT 0"); } catch (Exception $e) {}
+try { $pdo->exec("ALTER TABLE TableSessions ADD COLUMN is_paused INT NOT NULL DEFAULT 0"); } catch (Exception $e) {}
+try { $pdo->exec("ALTER TABLE TableSessions ADD COLUMN paused_remaining_ms BIGINT NOT NULL DEFAULT 0"); } catch (Exception $e) {}
 
 // Default seed data
 try {
@@ -149,6 +155,7 @@ if (($method === 'GET' && $path === '/api/orders') || $action === 'get_orders') 
             'orderId' => $row['order_id'],
             'tableCode' => $row['table_code'],
             'headCount' => (int)$row['head_count'],
+            'discountCount' => (int)($row['discount_count'] ?? 0),
             'setMeal' => $row['set_meal'],
             'items' => json_decode($row['items_json'], true) ?: [],
             'isAddon' => (int)$row['is_addon'] === 1,
@@ -166,6 +173,7 @@ if (($method === 'POST' && $path === '/api/orders') || $action === 'create_order
     $orderId = trim($data['orderId'] ?? '');
     $tableCode = trim($data['tableCode'] ?? 'Table 1');
     $headCount = (int)($data['headCount'] ?? 2);
+    $discountCount = (int)($data['discountCount'] ?? 0);
     $setMeal = $data['setMeal'] ?? 'SET MEAL A';
     $isAddon = !empty($data['isAddon']) ? 1 : 0;
     $itemsJson = json_encode($data['items'] ?? []);
@@ -177,8 +185,8 @@ if (($method === 'POST' && $path === '/api/orders') || $action === 'create_order
         $orderId = sprintf("ORD-%s-%03d", $cleanT ?: 'T1', $count + 1);
     }
 
-    $stmt = $pdo->prepare("REPLACE INTO Orders (order_id, table_code, head_count, set_meal, items_json, is_addon, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'PREPARING', ?)");
-    $stmt->execute([$orderId, $tableCode, $headCount, $setMeal, $itemsJson, $isAddon, $now]);
+    $stmt = $pdo->prepare("REPLACE INTO Orders (order_id, table_code, head_count, discount_count, set_meal, items_json, is_addon, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'PREPARING', ?)");
+    $stmt->execute([$orderId, $tableCode, $headCount, $discountCount, $setMeal, $itemsJson, $isAddon, $now]);
 
     // Clear old table session and requests on initial order
     if ($isAddon === 0 && !empty($tableCode)) {
@@ -214,7 +222,7 @@ if (preg_match('#^/api/orders/([^/]+)/deliver$#', $path, $m) || $action === 'del
         $table = strtoupper(trim($tableCode));
         $now = round(microtime(true) * 1000);
         $oneHour = 3600000;
-        $pdo->prepare("REPLACE INTO TableSessions (table_code, timer_started, start_time, expiry_time, is_checked_out) VALUES (?, 1, ?, ?, 0)")
+        $pdo->prepare("REPLACE INTO TableSessions (table_code, timer_started, start_time, expiry_time, is_checked_out, is_paused, paused_remaining_ms) VALUES (?, 1, ?, ?, 0, 0, 0)")
             ->execute([$table, $now, $now + $oneHour]);
     }
     echo json_encode(['success' => true, 'orderId' => $id, 'status' => 'SERVED', 'tableCode' => $tableCode]);
@@ -230,7 +238,9 @@ if (($method === 'GET' && $path === '/api/tables/timers') || $action === 'get_al
         $started = (int)$row['timer_started'] === 1;
         $expiry = (int)$row['expiry_time'];
         $checkedOut = (int)($row['is_checked_out'] ?? 0) === 1;
-        $remaining = max(0, $expiry - $now);
+        $isPaused = (int)($row['is_paused'] ?? 0) === 1;
+        $pausedRem = (int)($row['paused_remaining_ms'] ?? 0);
+        $remaining = $isPaused ? max(0, $pausedRem) : max(0, $expiry - $now);
         $totalSecs = floor($remaining / 1000);
         $mins = floor($totalSecs / 60);
         $secs = $totalSecs % 60;
@@ -239,8 +249,9 @@ if (($method === 'GET' && $path === '/api/tables/timers') || $action === 'get_al
             'isStarted' => $started,
             'remainingMillis' => $remaining,
             'formattedTime' => sprintf("%02d:%02d", $mins, $secs),
-            'isExpired' => $started && $remaining <= 0,
-            'isCheckedOut' => $checkedOut
+            'isExpired' => !$isPaused && $started && $remaining <= 0,
+            'isCheckedOut' => $checkedOut,
+            'isPaused' => $isPaused
         ];
     }
     echo json_encode($list);
@@ -295,7 +306,9 @@ if (preg_match('#^/api/tables/([^/]+)/timer$#', $path, $m) || $action === 'get_t
         $started = (int)$row['timer_started'] === 1;
         $expiry = (int)$row['expiry_time'];
         $checkedOut = (int)($row['is_checked_out'] ?? 0) === 1;
-        $remaining = max(0, $expiry - $now);
+        $isPaused = (int)($row['is_paused'] ?? 0) === 1;
+        $pausedRem = (int)($row['paused_remaining_ms'] ?? 0);
+        $remaining = $isPaused ? max(0, $pausedRem) : max(0, $expiry - $now);
         $totalSecs = floor($remaining / 1000);
         $mins = floor($totalSecs / 60);
         $secs = $totalSecs % 60;
@@ -304,8 +317,9 @@ if (preg_match('#^/api/tables/([^/]+)/timer$#', $path, $m) || $action === 'get_t
             'isStarted' => $started,
             'remainingMillis' => $remaining,
             'formattedTime' => sprintf("%02d:%02d", $mins, $secs),
-            'isExpired' => $started && $remaining <= 0,
-            'isCheckedOut' => $checkedOut
+            'isExpired' => !$isPaused && $started && $remaining <= 0,
+            'isCheckedOut' => $checkedOut,
+            'isPaused' => $isPaused
         ]);
         exit;
     }
@@ -315,7 +329,8 @@ if (preg_match('#^/api/tables/([^/]+)/timer$#', $path, $m) || $action === 'get_t
         'remainingMillis' => 3600000,
         'formattedTime' => "60:00",
         'isExpired' => false,
-        'isCheckedOut' => false
+        'isCheckedOut' => false,
+        'isPaused' => false
     ]);
     exit;
 }
@@ -325,7 +340,7 @@ if (preg_match('#^/api/tables/([^/]+)/checkout$#', $path, $m) || $action === 'ch
     $table = strtoupper(trim(urldecode($m[1] ?? ($_GET['table'] ?? ''))));
     $now = round(microtime(true) * 1000);
 
-    $pdo->prepare("REPLACE INTO TableSessions (table_code, timer_started, start_time, expiry_time, is_checked_out) VALUES (?, 1, ?, 0, 1)")
+    $pdo->prepare("REPLACE INTO TableSessions (table_code, timer_started, start_time, expiry_time, is_checked_out, is_paused, paused_remaining_ms) VALUES (?, 1, ?, 0, 1, 0, 0)")
         ->execute([$table, $now]);
     $pdo->prepare("UPDATE Orders SET status = 'CHECKED_OUT' WHERE UPPER(table_code) = ?")->execute([$table]);
     $pdo->prepare("DELETE FROM ServiceRequests WHERE UPPER(table_code) = ?")->execute([$table]);
@@ -349,21 +364,60 @@ if (preg_match('#^/api/tables/([^/]+)/extend$#', $path, $m) || $action === 'exte
     $data = getJsonInput();
     $added = (int)($data['additionalMillis'] ?? 1800000); // 30m default
 
-    $stmt = $pdo->prepare("SELECT expiry_time FROM TableSessions WHERE UPPER(table_code) = ?");
+    $stmt = $pdo->prepare("SELECT expiry_time, is_paused, paused_remaining_ms FROM TableSessions WHERE UPPER(table_code) = ?");
     $stmt->execute([$table]);
-    $currExp = $stmt->fetchColumn();
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
 
     $now = round(microtime(true) * 1000);
-    if ($currExp !== false) {
-        $base = max($now, (int)$currExp);
-        $newExp = $base + $added;
-        $pdo->prepare("UPDATE TableSessions SET expiry_time = ? WHERE UPPER(table_code) = ?")->execute([$newExp, $table]);
+    if ($row !== false) {
+        $isPaused = (int)($row['is_paused'] ?? 0) === 1;
+        if ($isPaused) {
+            $newRem = max(0, (int)($row['paused_remaining_ms'] ?? 0)) + $added;
+            $pdo->prepare("UPDATE TableSessions SET paused_remaining_ms = ? WHERE UPPER(table_code) = ?")->execute([$newRem, $table]);
+        } else {
+            $base = max($now, (int)$row['expiry_time']);
+            $newExp = $base + $added;
+            $pdo->prepare("UPDATE TableSessions SET expiry_time = ? WHERE UPPER(table_code) = ?")->execute([$newExp, $table]);
+        }
     } else {
         $newExp = $now + 3600000 + $added;
-        $pdo->prepare("REPLACE INTO TableSessions (table_code, timer_started, start_time, expiry_time, is_checked_out) VALUES (?, 1, ?, ?, 0)")
+        $pdo->prepare("REPLACE INTO TableSessions (table_code, timer_started, start_time, expiry_time, is_checked_out, is_paused, paused_remaining_ms) VALUES (?, 1, ?, ?, 0, 0, 0)")
             ->execute([$table, $now, $newExp]);
     }
     echo json_encode(['success' => true, 'tableCode' => $table, 'addedMillis' => $added]);
+    exit;
+}
+
+// 12b. Table Pause Timer: POST /api/tables/{table}/pause
+if (preg_match('#^/api/tables/([^/]+)/pause$#', $path, $m) || $action === 'pause_timer') {
+    $table = strtoupper(trim(urldecode($m[1] ?? ($_GET['table'] ?? ''))));
+    $stmt = $pdo->prepare("SELECT expiry_time, is_paused, paused_remaining_ms FROM TableSessions WHERE UPPER(table_code) = ?");
+    $stmt->execute([$table]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    $now = round(microtime(true) * 1000);
+    if ($row) {
+        $alreadyPaused = (int)($row['is_paused'] ?? 0) === 1;
+        $remaining = $alreadyPaused ? max(0, (int)($row['paused_remaining_ms'] ?? 0)) : max(0, (int)$row['expiry_time'] - $now);
+        $pdo->prepare("UPDATE TableSessions SET is_paused = 1, paused_remaining_ms = ? WHERE UPPER(table_code) = ?")
+            ->execute([$remaining, $table]);
+        echo json_encode(['success' => true, 'tableCode' => $table, 'isPaused' => true, 'remainingMillis' => $remaining]);
+        exit;
+    }
+    echo json_encode(['success' => false, 'tableCode' => $table, 'isPaused' => false]);
+    exit;
+}
+
+// 12c. Table Resume Timer: POST /api/tables/{table}/resume
+if (preg_match('#^/api/tables/([^/]+)/resume$#', $path, $m) || $action === 'resume_timer') {
+    $table = strtoupper(trim(urldecode($m[1] ?? ($_GET['table'] ?? ''))));
+    $stmt = $pdo->prepare("SELECT paused_remaining_ms FROM TableSessions WHERE UPPER(table_code) = ?");
+    $stmt->execute([$table]);
+    $rem = (int)($stmt->fetchColumn() ?: 0);
+    $now = round(microtime(true) * 1000);
+    $newExp = $now + max(0, $rem);
+    $pdo->prepare("UPDATE TableSessions SET is_paused = 0, paused_remaining_ms = 0, expiry_time = ? WHERE UPPER(table_code) = ?")
+        ->execute([$newExp, $table]);
+    echo json_encode(['success' => true, 'tableCode' => $table, 'isPaused' => false, 'remainingMillis' => $rem]);
     exit;
 }
 
@@ -469,6 +523,28 @@ if (($method === 'POST' && $path === '/api/config/auth') || $action === 'update_
         ->execute([$staff, $admin]);
 
     echo json_encode(['success' => true, 'staffPasskey' => $staff, 'adminPasskey' => $admin]);
+    exit;
+}
+
+// 21. Dynamic Menu & Table Config: GET /api/config/menu
+if (($method === 'GET' && $path === '/api/config/menu') || $action === 'get_menu_config') {
+    $stmt = $pdo->prepare("SELECT config_value FROM AppConfig WHERE config_key = 'restaurant_config'");
+    $stmt->execute();
+    $val = $stmt->fetchColumn();
+    if ($val) {
+        echo $val;
+    } else {
+        echo json_encode(['status' => 'default']);
+    }
+    exit;
+}
+
+// 22. Dynamic Menu & Table Config: POST /api/config/menu
+if (($method === 'POST' && $path === '/api/config/menu') || $action === 'update_menu_config') {
+    $raw = file_get_contents('php://input');
+    $pdo->prepare("REPLACE INTO AppConfig (config_key, config_value) VALUES ('restaurant_config', ?)")
+        ->execute([$raw ?: '{}']);
+    echo json_encode(['success' => true]);
     exit;
 }
 

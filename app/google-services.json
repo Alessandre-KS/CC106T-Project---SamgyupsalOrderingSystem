@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "484186430544",
+    "project_id": "samgyupsal-ordering-cc106",
+    "storage_bucket": "samgyupsal-ordering-cc106.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:484186430544:android:4dd7e6f700af031c620555",
+        "android_client_info": {
+          "package_name": "com.example.samgyupsalorderingsystem"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBFlTe76gE7QD6_19b1XfromReQB6JaxiE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

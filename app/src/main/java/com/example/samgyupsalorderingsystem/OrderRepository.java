@@ -63,6 +63,10 @@ public class OrderRepository {
      * @return The newly created BacksiteOrder object
      */
     public synchronized BacksiteOrder createOrder(String tableCode, int headCount, String setMeal, List<String> items, boolean isAddon) {
+        return createOrder(tableCode, headCount, setMeal, items, isAddon, 0);
+    }
+
+    public synchronized BacksiteOrder createOrder(String tableCode, int headCount, String setMeal, List<String> items, boolean isAddon, int discountCount) {
         // CLEAN TABLE CODE TO ALPHANUMERIC STRING FOR ORDER ID PREFIX
         String cleanTable = (tableCode != null && !tableCode.trim().isEmpty())
                 ? tableCode.replaceAll("[^a-zA-Z0-9]", "")
@@ -72,7 +76,7 @@ public class OrderRepository {
         String orderId = String.format(java.util.Locale.US, "ORD-%s-%03d", cleanTable, orderCounter.getAndIncrement());
 
         // CREATE NEW ORDER OBJECT AND STORE IN REPOSITORY
-        BacksiteOrder order = new BacksiteOrder(orderId, tableCode, headCount, setMeal, new ArrayList<>(items), isAddon);
+        BacksiteOrder order = new BacksiteOrder(orderId, tableCode, headCount, setMeal, new ArrayList<>(items), isAddon, discountCount);
         orders.add(order);
         return order;
     }
@@ -89,6 +93,10 @@ public class OrderRepository {
      * @return Existing or newly created BacksiteOrder
      */
     public synchronized BacksiteOrder createOrderWithId(String orderId, String tableCode, int headCount, String setMeal, List<String> items, boolean isAddon) {
+        return createOrderWithId(orderId, tableCode, headCount, setMeal, items, isAddon, 0);
+    }
+
+    public synchronized BacksiteOrder createOrderWithId(String orderId, String tableCode, int headCount, String setMeal, List<String> items, boolean isAddon, int discountCount) {
         // CHECK IF ORDER ALREADY EXISTS IN MEMORY
         BacksiteOrder existing = findById(orderId);
         if (existing != null) {
@@ -96,7 +104,7 @@ public class OrderRepository {
         }
 
         // CREATE ORDER WITH SPECIFIED ID AND STORE
-        BacksiteOrder order = new BacksiteOrder(orderId, tableCode, headCount, setMeal, new ArrayList<>(items), isAddon);
+        BacksiteOrder order = new BacksiteOrder(orderId, tableCode, headCount, setMeal, new ArrayList<>(items), isAddon, discountCount);
         orders.add(order);
         return order;
     }
@@ -225,6 +233,16 @@ public class OrderRepository {
      * 
      * @param tableCode Designated table code
      */
+    // TO UPDATE VERIFIED PWD / SENIOR DISCOUNT COUNT FOR A TABLE (ANTI-FRAUD ID CHECK)
+    public synchronized void setTableDiscountCount(String tableCode, int verifiedDiscountCount) {
+        if (tableCode == null) return;
+        for (BacksiteOrder order : orders) {
+            if (tableCode.equalsIgnoreCase(order.getTableCode()) && !order.isCheckedOut()) {
+                order.setDiscountCount(verifiedDiscountCount);
+            }
+        }
+    }
+
     public synchronized void checkoutTable(String tableCode) {
         if (tableCode == null) return;
         for (BacksiteOrder order : orders) {

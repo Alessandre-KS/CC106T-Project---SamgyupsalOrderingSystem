@@ -99,7 +99,8 @@ public class AuthManager {
             return null;
         }
         String clean = rawCode.trim();
-        if (clean.toLowerCase(Locale.ROOT).startsWith("table")) {
+        String lower = clean.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("table") || lower.startsWith("vip") || lower.startsWith("outdoor") || lower.startsWith("indoor")) {
             return clean;
         }
         return "Table " + clean;

@@ -48,13 +48,15 @@ public class MenuActivity extends AppCompatActivity {
     public static final String EXTRA_SET_MEAL = "EXTRA_SET_MEAL";         // SELECTED PACKAGE TIER
     public static final String EXTRA_HAS_ORDERED = "EXTRA_HAS_ORDERED";   // ACTIVE SESSION FLAG
     public static final String EXTRA_HEAD_COUNT = "EXTRA_HEAD_COUNT";     // NUMBER OF GUESTS
+    public static final String EXTRA_DISCOUNT_COUNT = "EXTRA_DISCOUNT_COUNT"; // PWD/SENIOR GUEST COUNT
 
     // ==============================================================================
     // TABLE AND SESSION STATE ATTRIBUTES
     // ==============================================================================
     private String tableCode;                    // ASSIGNED TABLE (e.g. "Table 1")
     private int headCount = 2;                   // NUMBER OF DINERS AT TABLE
-    private SetMeal currentSet;                  // ACTIVE PACKAGE MEAL (SET A, B, OR C)
+    private int pwdSeniorCount = 0;              // PWD / SENIOR CITIZEN COUNT AT TABLE
+    private String currentSetCode = "SET_A";     // ACTIVE PACKAGE CODE (BUILT-IN OR CUSTOM)
     private boolean hasOrdered = false;          // TRUE IF AT LEAST ONE ORDER PLACED
 
     // ==============================================================================
@@ -73,6 +75,32 @@ public class MenuActivity extends AppCompatActivity {
     // ==============================================================================
     private final Map<String, Integer> cart = new LinkedHashMap<>(); // ITEM NAME -> ORDER QUANTITY
     private final List<TextView> qtyViews = new ArrayList<>();       // ALL QUANTITY TEXT LABELS
+    private final Map<String, ItemRowHolder> itemRowHolders = new LinkedHashMap<>(); // AVAILABILITY STATE HOLDER
+
+    private android.widget.LinearLayout containerMeats;
+    private android.widget.LinearLayout containerSides;
+    private android.widget.LinearLayout containerExtras;
+
+    private static class ItemRowHolder {
+        final View rowView;
+        final MaterialButton btnMinus;
+        final MaterialButton btnPlus;
+        final TextView tvQty;
+        final TextView tvSubtitle;
+        final CharSequence defaultSubtitle;
+        final int defaultSubtitleColor;
+
+        ItemRowHolder(View rowView, MaterialButton btnMinus, MaterialButton btnPlus,
+                      TextView tvQty, TextView tvSubtitle, CharSequence defaultSubtitle, int defaultSubtitleColor) {
+            this.rowView = rowView;
+            this.btnMinus = btnMinus;
+            this.btnPlus = btnPlus;
+            this.tvQty = tvQty;
+            this.tvSubtitle = tvSubtitle;
+            this.defaultSubtitle = defaultSubtitle;
+            this.defaultSubtitleColor = defaultSubtitleColor;
+        }
+    }
 
     private TextView tvOrderCount;               // TOTAL ORDER ITEMS ACCUMULATOR
     private TextView tvOrderPreview;             // ORDER ITEMS SUMMARY LIST
@@ -87,6 +115,7 @@ public class MenuActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        RestaurantConfigManager.getInstance().init(getApplicationContext());
         
         // ENABLE MODERN EDGE-TO-EDGE DISPLAY
         EdgeToEdge.enable(this);
@@ -136,6 +165,18 @@ public class MenuActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        BackendSyncManager.getInstance().syncPricing(() -> {
+            BackendSyncManager.getInstance().syncMenuConfig(() -> {
+                renderCustomMenuItems();
+                applyAvailabilityToMenu();
+                updateHeaderDisplay();
+            });
+        });
+    }
+
+    @Override
     protected void onDestroy() {
         super.onDestroy();
         
@@ -159,8 +200,10 @@ public class MenuActivity extends AppCompatActivity {
         headCount = getIntent().getIntExtra(EXTRA_HEAD_COUNT, 2);
         if (headCount < 1) headCount = 1;
 
+        pwdSeniorCount = Math.max(0, Math.min(headCount, getIntent().getIntExtra(EXTRA_DISCOUNT_COUNT, 0)));
+
         String setMealStr = getIntent().getStringExtra(EXTRA_SET_MEAL);
-        currentSet = SetMeal.fromString(setMealStr);
+        currentSetCode = (setMealStr != null && !setMealStr.trim().isEmpty()) ? setMealStr.trim() : "SET_A";
         hasOrdered = getIntent().getBooleanExtra(EXTRA_HAS_ORDERED, false);
 
         // RESET TIMER AND SESSION IF THIS IS A BRAND NEW DINING VISIT
@@ -187,8 +230,11 @@ public class MenuActivity extends AppCompatActivity {
         MaterialButton btnExitMenu = findViewById(R.id.btnExitMenu);
         MaterialButton btnSubmitOrder = findViewById(R.id.btnSubmitOrder);
 
-        tvTableNumber.setText(tableCode + " • " + headCount + " Pax");
-        tvSetMealBadge.setText(currentSet.getCode() + " (₱" + currentSet.getPricePerPax() + "/pax) • " + currentSet.getTitle());
+        containerMeats = findViewById(R.id.containerMeats);
+        containerSides = findViewById(R.id.containerSides);
+        containerExtras = findViewById(R.id.containerExtras);
+
+        updateHeaderDisplay();
 
         // 1-HOUR DINING TIMER HUD
         tvTimerIcon = findViewById(R.id.tvTimerIcon);
@@ -203,6 +249,11 @@ public class MenuActivity extends AppCompatActivity {
         // START LIVE TIMER REFRESH LOOP
         startTimerUpdates();
 
+        RestaurantConfigManager cfg = RestaurantConfigManager.getInstance();
+        String setCodeDisplay = cfg.getSetDisplayCode(currentSetCode);
+        boolean hasBeef = cfg.setIncludesBeef(currentSetCode);
+        boolean hasCheese = cfg.setIncludesCheese(currentSetCode);
+
         // BIND PORK MEAT ITEM CONTROLS (INCLUDED IN ALL SETS)
         setupItemControls(R.id.btnMinusNormalPork, R.id.btnPlusNormalPork, R.id.tvQtyNormalPork,
                 "Plain Pork Belly (Samgyupsal)", true, null);
@@ -213,14 +264,14 @@ public class MenuActivity extends AppCompatActivity {
         setupItemControls(R.id.btnMinusSweetPork, R.id.btnPlusSweetPork, R.id.tvQtySweetPork,
                 "Sweet Soy Marinated Pork", true, null);
 
-        // BIND PREMIUM BEEF ITEMS (SET C ONLY)
+        // BIND PREMIUM BEEF ITEMS (SET C OR CUSTOM PACKAGES WITH BEEF)
         TextView tvStatusPlainBeef = findViewById(R.id.tvStatusPlainBeef);
         TextView tvStatusBulgogiBeef = findViewById(R.id.tvStatusBulgogiBeef);
 
-        if (currentSet.hasBeef()) {
-            tvStatusPlainBeef.setText("Included in your " + currentSet.getCode() + " • Premium cut");
+        if (hasBeef) {
+            tvStatusPlainBeef.setText("Included • " + setCodeDisplay);
             tvStatusPlainBeef.setTextColor(getColor(R.color.status_ready));
-            tvStatusBulgogiBeef.setText("Included in your " + currentSet.getCode() + " • Sweet soy marinade");
+            tvStatusBulgogiBeef.setText("Included • " + setCodeDisplay);
             tvStatusBulgogiBeef.setTextColor(getColor(R.color.status_ready));
 
             setupItemControls(R.id.btnMinusPlainBeef, R.id.btnPlusPlainBeef, R.id.tvQtyPlainBeef,
@@ -228,9 +279,9 @@ public class MenuActivity extends AppCompatActivity {
             setupItemControls(R.id.btnMinusBulgogiBeef, R.id.btnPlusBulgogiBeef, R.id.tvQtyBulgogiBeef,
                     "Sweet Marinated Beef (Bulgogi)", true, null);
         } else {
-            tvStatusPlainBeef.setText("Requires SET MEAL C (Pork & Beef)");
+            tvStatusPlainBeef.setText("Set C only");
             tvStatusPlainBeef.setTextColor(getColor(R.color.primary));
-            tvStatusBulgogiBeef.setText("Requires SET MEAL C (Pork & Beef)");
+            tvStatusBulgogiBeef.setText("Set C only");
             tvStatusBulgogiBeef.setTextColor(getColor(R.color.primary));
 
             setupItemControls(R.id.btnMinusPlainBeef, R.id.btnPlusPlainBeef, R.id.tvQtyPlainBeef,
@@ -261,19 +312,23 @@ public class MenuActivity extends AppCompatActivity {
         setupItemControls(R.id.btnMinusSsamjang, R.id.btnPlusSsamjang, R.id.tvQtySsamjang,
                 "Ssamjang & Sesame Oil Dip", true, null);
 
-        // BIND CHEESE DIP (SETS B & C ONLY)
+        // BIND CHEESE DIP (SETS B, C, OR CUSTOM PACKAGES WITH CHEESE)
         TextView tvCheeseStatus = findViewById(R.id.tvCheeseStatus);
-        if (currentSet.hasCheese()) {
-            tvCheeseStatus.setText("Included in your " + currentSet.getCode() + " • Cheese dip");
+        if (hasCheese) {
+            tvCheeseStatus.setText("Included • Cheese");
             tvCheeseStatus.setTextColor(getColor(R.color.status_ready));
             setupItemControls(R.id.btnMinusCheese, R.id.btnPlusCheese, R.id.tvQtyCheese,
                     "Cheese Dip", true, null);
         } else {
-            tvCheeseStatus.setText("Requires SET MEAL B or C");
+            tvCheeseStatus.setText("Set B / C only");
             tvCheeseStatus.setTextColor(getColor(R.color.primary));
             setupItemControls(R.id.btnMinusCheese, R.id.btnPlusCheese, R.id.tvQtyCheese,
                     "Cheese Dip", false, "SET MEAL B or C");
         }
+
+        // RENDER OWNER CUSTOM ITEMS & APPLY LIVE AVAILABILITY
+        renderCustomMenuItems();
+        applyAvailabilityToMenu();
 
         // CONFIGURE ORDER SUBMIT BUTTON
         btnSubmitOrder.setOnClickListener(v -> {
@@ -289,7 +344,8 @@ public class MenuActivity extends AppCompatActivity {
             Intent intent = new Intent(this, SetSelectionActivity.class);
             intent.putExtra(SetSelectionActivity.EXTRA_TABLE_CODE, tableCode);
             intent.putExtra(SetSelectionActivity.EXTRA_HEAD_COUNT, headCount);
-            intent.putExtra(SetSelectionActivity.EXTRA_CURRENT_SET, currentSet.name());
+            intent.putExtra(SetSelectionActivity.EXTRA_DISCOUNT_COUNT, pwdSeniorCount);
+            intent.putExtra(SetSelectionActivity.EXTRA_CURRENT_SET, currentSetCode);
             intent.putExtra(SetSelectionActivity.EXTRA_HAS_ORDERED, hasOrdered);
             startActivity(intent);
             finish();
@@ -304,6 +360,21 @@ public class MenuActivity extends AppCompatActivity {
         btnExitMenu.setOnClickListener(v -> showExitOrCheckoutDialog());
     }
 
+    // TO REFRESH TABLE NAME (WITH ZONE), GUEST COUNT, AND ACTIVE PACKAGE BADGE
+    private void updateHeaderDisplay() {
+        TextView tvTableNumber = findViewById(R.id.tvTableNumber);
+        TextView tvSetMealBadge = findViewById(R.id.tvSetMealBadge);
+        RestaurantConfigManager cfg = RestaurantConfigManager.getInstance();
+        String tableLabel = cfg.getTableDisplayName(tableCode) + " • " + headCount + " Pax";
+        if (pwdSeniorCount > 0) {
+            tableLabel += " • " + pwdSeniorCount + " PWD/Sr";
+        }
+        if (tvTableNumber != null) tvTableNumber.setText(tableLabel);
+        if (tvSetMealBadge != null) {
+            tvSetMealBadge.setText(cfg.getSetDisplayCode(currentSetCode) + " (₱" + cfg.getSetPricePerPax(currentSetCode) + "/pax) • " + cfg.getSetTitle(currentSetCode));
+        }
+    }
+
     // ==============================================================================
     // CART & ITEM QUANTITY MANAGEMENT
     // ==============================================================================
@@ -315,10 +386,34 @@ public class MenuActivity extends AppCompatActivity {
         MaterialButton btnPlus = findViewById(plusBtnId);
         TextView tvQty = findViewById(qtyViewId);
 
+        if (btnMinus == null || btnPlus == null || tvQty == null) return;
         qtyViews.add(tvQty);
+
+        // LOCATE OUTER ROW AND SUBTITLE LABEL FOR AVAILABILITY CONTROL
+        View rowView = null;
+        TextView tvSub = null;
+        try {
+            View stepperLayout = (View) tvQty.getParent();
+            android.view.ViewGroup outer = (android.view.ViewGroup) stepperLayout.getParent();
+            rowView = outer;
+            if (outer.getChildAt(0) instanceof android.view.ViewGroup) {
+                android.view.ViewGroup textCol = (android.view.ViewGroup) outer.getChildAt(0);
+                if (textCol.getChildCount() > 1 && textCol.getChildAt(1) instanceof TextView) {
+                    tvSub = (TextView) textCol.getChildAt(1);
+                }
+            }
+        } catch (Exception ignored) {}
+
+        CharSequence defaultSub = tvSub != null ? tvSub.getText() : "";
+        int defaultColor = tvSub != null ? tvSub.getCurrentTextColor() : getColor(R.color.text_muted);
+        itemRowHolders.put(itemName, new ItemRowHolder(rowView, btnMinus, btnPlus, tvQty, tvSub, defaultSub, defaultColor));
 
         // INCREMENT QUANTITY (OR PROMPT UPGRADE IF ITEM REQUIRES HIGHER TIER)
         btnPlus.setOnClickListener(v -> {
+            if (!RestaurantConfigManager.getInstance().isItemAvailable(itemName)) {
+                Toast.makeText(this, itemName + " is currently not available.", Toast.LENGTH_SHORT).show();
+                return;
+            }
             if (!isAllowedInSet) {
                 promptUpgrade(itemName, requiredSet);
             } else {
@@ -328,8 +423,190 @@ public class MenuActivity extends AppCompatActivity {
 
         // DECREMENT QUANTITY
         btnMinus.setOnClickListener(v -> {
+            if (!RestaurantConfigManager.getInstance().isItemAvailable(itemName)) {
+                return;
+            }
             updateQuantity(itemName, -1, tvQty);
         });
+    }
+
+    // TO DYNAMICALLY RENDER OWNER-ADDED CUSTOM MEATS AND SIDE DISHES
+    private void renderCustomMenuItems() {
+        clearCustomViews(containerMeats);
+        clearCustomViews(containerSides);
+        clearCustomViews(containerExtras);
+
+        // Remove old custom item holders (keep the 13 built-in keys)
+        List<String> keysToRemove = new ArrayList<>();
+        for (String key : itemRowHolders.keySet()) {
+            if (!RestaurantConfigManager.DEFAULT_INGREDIENTS.contains(key)) {
+                keysToRemove.add(key);
+            }
+        }
+        for (String k : keysToRemove) {
+            ItemRowHolder removed = itemRowHolders.remove(k);
+            if (removed != null) qtyViews.remove(removed.tvQty);
+        }
+
+        RestaurantConfigManager cfg = RestaurantConfigManager.getInstance();
+        float density = getResources().getDisplayMetrics().density;
+
+        for (RestaurantConfigManager.CustomMenuItem item : cfg.getCustomItems()) {
+            android.widget.LinearLayout targetContainer = containerSides;
+            if ("MEAT".equalsIgnoreCase(item.category) && containerMeats != null) {
+                targetContainer = containerMeats;
+            } else if ("EXTRA".equalsIgnoreCase(item.category) && containerExtras != null) {
+                targetContainer = containerExtras;
+            }
+            if (targetContainer == null) continue;
+
+            // Add divider before custom row
+            View divider = new View(this);
+            divider.setTag("custom_item_view");
+            android.widget.LinearLayout.LayoutParams divP = new android.widget.LinearLayout.LayoutParams(
+                    android.widget.LinearLayout.LayoutParams.MATCH_PARENT, (int) density);
+            divider.setLayoutParams(divP);
+            divider.setBackgroundColor(getColor(R.color.divider_color));
+            targetContainer.addView(divider);
+
+            android.widget.LinearLayout row = new android.widget.LinearLayout(this);
+            row.setTag("custom_item_view");
+            row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            row.setPadding((int) (10 * density), (int) (7 * density), (int) (10 * density), (int) (7 * density));
+
+            android.widget.LinearLayout textCol = new android.widget.LinearLayout(this);
+            textCol.setOrientation(android.widget.LinearLayout.VERTICAL);
+            textCol.setLayoutParams(new android.widget.LinearLayout.LayoutParams(
+                    0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView tvName = new TextView(this);
+            tvName.setText(item.name);
+            tvName.setTextColor(getColor(R.color.text_main));
+            tvName.setTextSize(12);
+            tvName.setTypeface(null, android.graphics.Typeface.BOLD);
+            tvName.setMaxLines(1);
+            tvName.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            textCol.addView(tvName);
+
+            boolean isAllowed = cfg.isItemAllowedForSet(item.minSetCode, currentSetCode);
+            String reqLabel = "ALL".equalsIgnoreCase(item.minSetCode)
+                    ? (item.description.isEmpty() ? "Owner special" : item.description)
+                    : (isAllowed ? "Included" : cfg.getSetDisplayCode(item.minSetCode));
+
+            TextView tvSub = new TextView(this);
+            tvSub.setText(reqLabel);
+            tvSub.setTextColor(getColor(isAllowed ? R.color.text_muted : R.color.primary));
+            tvSub.setTextSize(10.5f);
+            tvSub.setMaxLines(1);
+            tvSub.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            textCol.addView(tvSub);
+            row.addView(textCol);
+
+            android.widget.LinearLayout stepper = new android.widget.LinearLayout(this);
+            stepper.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+            stepper.setGravity(android.view.Gravity.CENTER_VERTICAL);
+
+            int btnSize = (int) (26 * density);
+            MaterialButton btnMinus = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
+            btnMinus.setLayoutParams(new android.widget.LinearLayout.LayoutParams(btnSize, btnSize));
+            btnMinus.setPadding(0, 0, 0, 0);
+            btnMinus.setMinimumWidth(0);
+            btnMinus.setMinimumHeight(0);
+            btnMinus.setInsetTop(0);
+            btnMinus.setInsetBottom(0);
+            btnMinus.setText("−");
+            btnMinus.setTextSize(13);
+            btnMinus.setTextColor(getColor(R.color.text_main));
+            btnMinus.setCornerRadius((int) (13 * density));
+            btnMinus.setStrokeColor(android.content.res.ColorStateList.valueOf(getColor(R.color.divider_color)));
+
+            TextView tvQty = new TextView(this);
+            tvQty.setLayoutParams(new android.widget.LinearLayout.LayoutParams((int) (28 * density), android.widget.LinearLayout.LayoutParams.WRAP_CONTENT));
+            tvQty.setGravity(android.view.Gravity.CENTER);
+            tvQty.setText(String.valueOf(cart.getOrDefault(item.name, 0)));
+            tvQty.setTextColor(getColor(R.color.text_main));
+            tvQty.setTextSize(13);
+            tvQty.setTypeface(null, android.graphics.Typeface.BOLD);
+
+            MaterialButton btnPlus = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonTonalStyle);
+            btnPlus.setLayoutParams(new android.widget.LinearLayout.LayoutParams(btnSize, btnSize));
+            btnPlus.setPadding(0, 0, 0, 0);
+            btnPlus.setMinimumWidth(0);
+            btnPlus.setMinimumHeight(0);
+            btnPlus.setInsetTop(0);
+            btnPlus.setInsetBottom(0);
+            btnPlus.setText("+");
+            btnPlus.setTextSize(13);
+            btnPlus.setTextColor(getColor(R.color.primary));
+            btnPlus.setCornerRadius((int) (13 * density));
+
+            stepper.addView(btnMinus);
+            stepper.addView(tvQty);
+            stepper.addView(btnPlus);
+            row.addView(stepper);
+            targetContainer.addView(row);
+
+            qtyViews.add(tvQty);
+            itemRowHolders.put(item.name, new ItemRowHolder(row, btnMinus, btnPlus, tvQty, tvSub, tvSub.getText(), tvSub.getCurrentTextColor()));
+
+            final String reqSetDisplay = cfg.getSetDisplayCode(item.minSetCode);
+            btnPlus.setOnClickListener(v -> {
+                if (!RestaurantConfigManager.getInstance().isItemAvailable(item.name)) {
+                    Toast.makeText(this, item.name + " is currently not available.", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (!isAllowed) {
+                    promptUpgrade(item.name, reqSetDisplay);
+                } else {
+                    updateQuantity(item.name, 1, tvQty);
+                }
+            });
+            btnMinus.setOnClickListener(v -> {
+                if (RestaurantConfigManager.getInstance().isItemAvailable(item.name)) {
+                    updateQuantity(item.name, -1, tvQty);
+                }
+            });
+        }
+    }
+
+    private void clearCustomViews(android.widget.LinearLayout container) {
+        if (container == null) return;
+        for (int i = container.getChildCount() - 1; i >= 0; i--) {
+            View child = container.getChildAt(i);
+            if ("custom_item_view".equals(child.getTag())) {
+                container.removeViewAt(i);
+            }
+        }
+    }
+
+    // TO APPLY ADMIN INGREDIENT AVAILABILITY STATUS ACROSS ALL MENU ROWS
+    private void applyAvailabilityToMenu() {
+        RestaurantConfigManager cfg = RestaurantConfigManager.getInstance();
+        for (Map.Entry<String, ItemRowHolder> entry : itemRowHolders.entrySet()) {
+            String name = entry.getKey();
+            ItemRowHolder holder = entry.getValue();
+            boolean available = cfg.isItemAvailable(name);
+
+            if (holder.rowView != null) {
+                holder.rowView.setAlpha(available ? 1.0f : 0.45f);
+            }
+            if (holder.btnMinus != null) holder.btnMinus.setEnabled(available);
+            if (holder.btnPlus != null) holder.btnPlus.setEnabled(available);
+
+            if (!available) {
+                cart.remove(name);
+                if (holder.tvQty != null) holder.tvQty.setText("0");
+                if (holder.tvSubtitle != null) {
+                    holder.tvSubtitle.setText("NOT AVAILABLE");
+                    holder.tvSubtitle.setTextColor(getColor(R.color.primary));
+                }
+            } else if (holder.tvSubtitle != null) {
+                holder.tvSubtitle.setText(holder.defaultSubtitle);
+                holder.tvSubtitle.setTextColor(holder.defaultSubtitleColor);
+            }
+        }
+        updateBottomSummary();
     }
 
     // TO UPDATE CART MAP AND REFRESH QUANTITY TEXT VIEW
@@ -392,12 +669,14 @@ public class MenuActivity extends AppCompatActivity {
             orderList.append("• ").append(entry.getValue()).append("x ").append(entry.getKey()).append("\n");
         }
 
+        String activeSetCode = RestaurantConfigManager.getInstance().getSetDisplayCode(currentSetCode);
+        String activeTableName = RestaurantConfigManager.getInstance().getTableDisplayName(tableCode);
         String dialogTitle = hasOrdered ? "Send Add-on Order to Kitchen?" : "Send Order to Kitchen?";
         String orderTypeNote = hasOrdered ? "\nType: [ADD-ON ORDER] (Separate ticket)" : "";
 
         new AlertDialog.Builder(this)
                 .setTitle(dialogTitle)
-                .setMessage("Table: " + tableCode + " (" + headCount + " Pax • " + currentSet.getCode() + ")" + orderTypeNote + "\n\nItems to prepare:\n" + orderList.toString().trim())
+                .setMessage("Table: " + activeTableName + " (" + headCount + " Pax • " + activeSetCode + ")" + orderTypeNote + "\n\nItems to prepare:\n" + orderList.toString().trim())
                 .setPositiveButton("Send Order", (dialog, which) -> {
                     boolean wasAddon = hasOrdered;
                     hasOrdered = true;
@@ -410,7 +689,7 @@ public class MenuActivity extends AppCompatActivity {
 
                     // CREATE ORDER IN LOCAL REPOSITORY AND SYNC TO BACKEND SERVER
                     BacksiteOrder newOrder = OrderRepository.getInstance().createOrder(
-                            tableCode, headCount, currentSet.getCode(), orderItemsList, wasAddon);
+                            tableCode, headCount, activeSetCode, orderItemsList, wasAddon, pwdSeniorCount);
                     BackendSyncManager.getInstance().sendOrder(newOrder, null);
 
                     // DISPLAY SUCCESS TOAST
@@ -447,6 +726,13 @@ public class MenuActivity extends AppCompatActivity {
                 if (tick % 2 == 0) {
                     BackendSyncManager.getInstance().syncTimer(tableCode, (started, remaining, formatted, expired) -> {
                         updateTimerBanner();
+                    });
+                }
+                // SYNC LIVE INGREDIENT AVAILABILITY & CUSTOM ITEMS EVERY 4 SECONDS
+                if (tick % 4 == 0) {
+                    BackendSyncManager.getInstance().syncMenuConfig(() -> {
+                        renderCustomMenuItems();
+                        applyAvailabilityToMenu();
                     });
                 }
                 if (timerHandler != null) {
@@ -508,6 +794,14 @@ public class MenuActivity extends AppCompatActivity {
             tvTimerCountdown.setText(TableTimerManager.getInstance().getFormattedRemainingTime(tableCode));
             tvTimerCountdown.setTextColor(getColor(R.color.text_muted));
         } 
+        // TIMER PAUSED (ACCIDENT / EMERGENCY HOLD)
+        else if (TableTimerManager.getInstance().isTimerPaused(tableCode)) {
+            tvTimerIcon.setText("⏸️");
+            tvTimerTitle.setText("Timer Paused");
+            tvTimerSubtitle.setText("Paused by staff (accident / assistance)");
+            tvTimerCountdown.setText(TableTimerManager.getInstance().getFormattedRemainingTime(tableCode));
+            tvTimerCountdown.setTextColor(getColor(R.color.status_pending));
+        }
         // 1-HOUR DINING TIME EXPIRED
         else if (TableTimerManager.getInstance().isExpired(tableCode)) {
             tvTimerIcon.setText("●");
@@ -581,14 +875,16 @@ public class MenuActivity extends AppCompatActivity {
 
     // TO DISPLAY UPGRADE PROMPT DIALOG WHEN CUSTOMER TAPS A HIGHER-TIER DISH
     private void promptUpgrade(String itemName, String requiredSet) {
+        String activeSetCode = RestaurantConfigManager.getInstance().getSetDisplayCode(currentSetCode);
         new AlertDialog.Builder(this)
                 .setTitle("Upgrade Required")
-                .setMessage("\"" + itemName + "\" is not included in " + currentSet.getCode() + ".\n\nWould you like to change your meal plan to " + requiredSet + "?")
+                .setMessage("\"" + itemName + "\" is not included in " + activeSetCode + ".\n\nWould you like to change your meal plan to " + requiredSet + "?")
                 .setPositiveButton("Change Set", (dialog, which) -> {
                     Intent intent = new Intent(this, SetSelectionActivity.class);
                     intent.putExtra(SetSelectionActivity.EXTRA_TABLE_CODE, tableCode);
                     intent.putExtra(SetSelectionActivity.EXTRA_HEAD_COUNT, headCount);
-                    intent.putExtra(SetSelectionActivity.EXTRA_CURRENT_SET, currentSet.name());
+                    intent.putExtra(SetSelectionActivity.EXTRA_DISCOUNT_COUNT, pwdSeniorCount);
+                    intent.putExtra(SetSelectionActivity.EXTRA_CURRENT_SET, currentSetCode);
                     intent.putExtra(SetSelectionActivity.EXTRA_HAS_ORDERED, hasOrdered);
                     startActivity(intent);
                     finish();
@@ -617,23 +913,30 @@ public class MenuActivity extends AppCompatActivity {
 
     // TO DISPLAY BILL COMPUTATION SUMMARY BEFORE OFFICIAL CHECKOUT REQUEST
     private void showExitOrCheckoutDialog() {
-        // BILLING FORMULA: Base Package Charge = (Guest Headcount * Package Price per Pax)
-        // Grand Total = Base Package Charge + Accumulated Dining Time Extension Fees
-        int pricePerPax = currentSet.getPricePerPax();
+        RestaurantConfigManager cfg = RestaurantConfigManager.getInstance();
+        int pricePerPax = cfg.getSetPricePerPax(currentSetCode);
         int baseBill = headCount * pricePerPax;
+        int pwdSeniorDiscount = RestaurantConfigManager.calculatePwdSeniorDiscount(headCount, pwdSeniorCount, pricePerPax);
         int extensionFee = TableTimerManager.getInstance().getExtensionFee(tableCode);
-        int totalBill = baseBill + extensionFee;
+        int totalBill = RestaurantConfigManager.calculateFinalBill(headCount, pwdSeniorCount, pricePerPax, extensionFee);
 
         // FORMAT BILL SUMMARY RECEIPT
         StringBuilder billSummary = new StringBuilder();
-        billSummary.append("Table: ").append(tableCode).append("\n")
-                .append("Meal Plan: ").append(currentSet.getCode()).append(" • ").append(currentSet.getTitle()).append("\n")
+        billSummary.append("Table: ").append(cfg.getTableDisplayName(tableCode)).append("\n")
+                .append("Meal Plan: ").append(cfg.getSetDisplayCode(currentSetCode)).append(" • ").append(cfg.getSetTitle(currentSetCode)).append("\n")
                 .append("Headcount: ").append(headCount).append(" Pax (₱").append(pricePerPax).append(" / pax) = ₱").append(String.format(java.util.Locale.US, "%,d", baseBill)).append("\n");
+        if (pwdSeniorDiscount > 0) {
+            billSummary.append("PWD / Senior Discount (Pending ID Check, 20% × ").append(pwdSeniorCount).append(" Pax): -₱")
+                    .append(String.format(java.util.Locale.US, "%,d", pwdSeniorDiscount)).append("\n");
+        }
         if (extensionFee > 0) {
             billSummary.append("Time Extension Fee: +₱").append(String.format(java.util.Locale.US, "%,d", extensionFee)).append("\n");
         }
-        billSummary.append("Total Bill: ₱").append(String.format(java.util.Locale.US, "%,d", totalBill)).append("\n\n")
-                .append("Tap 'Officially Checkout' to send a checkout request to Floor Staff. Staff will arrive at your table to verify your bill and confirm your checkout.");
+        billSummary.append("Total Bill: ₱").append(String.format(java.util.Locale.US, "%,d", totalBill)).append("\n\n");
+        if (pwdSeniorCount > 0) {
+            billSummary.append("Note: Please present valid PWD / Senior Citizen ID(s) to Floor Staff. Unverified discounts will be charged the full regular rate.\n\n");
+        }
+        billSummary.append("Tap 'Officially Checkout' to send a checkout request to Floor Staff. Staff will arrive at your table to verify your bill and confirm your checkout.");
 
         new AlertDialog.Builder(this)
                 .setTitle("🏁 Checkout & Settle Bill")
@@ -682,23 +985,18 @@ public class MenuActivity extends AppCompatActivity {
         });
     }
 
-    // TO WARN CUSTOMER IF RETURNING TO ENTRANCE DURING ACTIVE DINING SESSION
+    // TO PREVENT RETURNING TO TABLE ENTRANCE ONCE SEATED AT TABLE (BACK TABLE OPTION REMOVED)
     private void handleBackPress() {
-        boolean isDining = hasOrdered
-                || OrderRepository.getInstance().hasInitialOrder(tableCode)
-                || TableTimerManager.getInstance().isTimerStarted(tableCode);
-
-        if (isDining && !TableTimerManager.getInstance().isTableCheckedOut(tableCode)) {
-            new AlertDialog.Builder(this)
-                    .setTitle("Active Dining Session")
-                    .setMessage("You are currently dining at " + tableCode + ".\n\nDo you want to return to the table entrance?\nYour active timer and meal order will continue running in the background.")
-                    .setPositiveButton("Return to Entrance", (dialog, which) -> {
-                        finish();
-                    })
-                    .setNegativeButton("Stay at Table", null)
-                    .show();
-        } else {
+        if (checkoutCompleted) {
             finish();
+            return;
         }
+        String tableDisplay = RestaurantConfigManager.getInstance().getTableDisplayName(tableCode);
+        new AlertDialog.Builder(this)
+                .setTitle("Table Session Active")
+                .setMessage("Going back to table selection is disabled while seated at " + tableDisplay + ".\n\nPlease tap 'Checkout' when you finish dining, or tap 'Call Staff' if you need to move tables.")
+                .setPositiveButton("Stay at Table", null)
+                .setNeutralButton("Call Staff", (dialog, which) -> showCallStaffDialog())
+                .show();
     }
 }

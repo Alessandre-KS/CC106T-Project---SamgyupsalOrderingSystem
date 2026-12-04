@@ -2,7 +2,7 @@
  * Project: Samgyupsal Ordering System
  * Package: com.example.samgyupsalorderingsystem
  * Course: CC106 Application Development & Emerging Technologies
- * Description: Manages real-time network synchronization with the central backend server.
+ * Description: Manages real-time synchronization with Firebase Cloud Firestore.
  * Author: Maew
  */
 
@@ -12,47 +12,53 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 
+import com.google.firebase.firestore.DocumentSnapshot;
+import com.google.firebase.firestore.FirebaseFirestore;
+import com.google.firebase.firestore.Query;
+import com.google.firebase.firestore.WriteBatch;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 
 /**
- * Manages real-time network sync with the central backend server.
- * Provides fallback to local in-memory state if server is offline.
- * 
+ * Manages real-time cloud synchronization with Firebase Cloud Firestore.
+ * Provides graceful fallback to local in-memory state if Firestore is unavailable.
+ *
  * @author Maew
  */
 public class BackendSyncManager {
 
     // ==============================================================================
-    // CONFIGURATION & CLOUD MICROSERVICE ENDPOINTS
+    // CONFIGURATION & FIRESTORE COLLECTION CONSTANTS
     // ==============================================================================
-    private static final String TAG = "BackendSyncManager"; // LOGCAT LOGGING TAG
+    private static final String TAG = "BackendSyncManager";
 
-    // CENTRAL REST API ENDPOINT HOSTED ON CLOUD SERVER FOR MULTI-DEVICE DATA SYNC
-    public static String BASE_URL = "https://cc106tsamgyup-orders.x10.mx";
+    // LEGACY URL CONSTANT RETAINED FOR COMPATIBILITY
+    public static String BASE_URL = "firebase://firestore";
 
-    // API AUTHORIZATION TOKEN PASSED IN HTTP HEADERS (X-API-KEY) FOR ENDPOINT SECURITY
-    public static final String API_KEY = "samgyup-cc106-secure-token-2026";
+    private static final String COL_ORDERS = "orders";
+    private static final String COL_TABLE_SESSIONS = "table_sessions";
+    private static final String COL_SERVICE_REQUESTS = "service_requests";
+    private static final String COL_CONFIG = "config";
+
+    private static final String DOC_PRICING = "pricing";
+    private static final String DOC_AUTH = "auth";
+    private static final String DOC_MENU = "menu";
 
     // ==============================================================================
-    // SINGLETON INSTANCE & THREADING EXECUTORS
+    // SINGLETON INSTANCE & MAIN THREAD DISPATCHER
     // ==============================================================================
-    private static BackendSyncManager instance;                           // SINGLETON INSTANCE
-    private final ExecutorService executor = Executors.newSingleThreadExecutor(); // BACKGROUND THREAD POOL FOR HTTP
-    private final Handler mainHandler = new Handler(Looper.getMainLooper());       // UI THREAD DISPATCHER
+    private static BackendSyncManager instance;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
-    // PRIVATE CONSTRUCTOR FOR SINGLETON PATTERN
     private BackendSyncManager() {}
 
     // TO GET THE SINGLETON INSTANCE OF BACKEND SYNC MANAGER
@@ -63,15 +69,55 @@ public class BackendSyncManager {
         return instance;
     }
 
-    // TO DYNAMICALLY UPDATE THE BASE URL (e.g. FOR LOCAL TESTING OR SERVER MIGRATION)
+    // RETAINED COMPATIBILITY STUB
     public static void setBaseUrl(String url) {
         if (url != null && !url.trim().isEmpty()) {
-            String clean = url.trim();
-            if (clean.endsWith("/")) {
-                clean = clean.substring(0, clean.length() - 1);
-            }
-            BASE_URL = clean;
+            BASE_URL = url.trim();
         }
+    }
+
+    // SAFELY RETRIEVE FIRESTORE INSTANCE
+    private FirebaseFirestore getDb() {
+        try {
+            return FirebaseFirestore.getInstance();
+        } catch (Exception e) {
+            Log.w(TAG, "Firestore unavailable: " + e.getMessage());
+            return null;
+        }
+    }
+
+    // NORMALIZE TABLE CODE TO A VALID FIRESTORE DOCUMENT ID
+    private String tableDocId(String tableCode) {
+        String norm = AuthManager.formatTableCode(tableCode);
+        if (norm == null) norm = tableCode != null ? tableCode.trim() : "TABLE 1";
+        return norm.trim().replace("/", "-").toUpperCase(Locale.US);
+    }
+
+    private void postComplete(Runnable onComplete) {
+        if (onComplete != null) {
+            mainHandler.post(onComplete);
+        }
+    }
+
+    private long getLongValue(DocumentSnapshot doc, String field, long defaultVal) {
+        Object val = doc.get(field);
+        if (val instanceof Number) {
+            return ((Number) val).longValue();
+        }
+        return defaultVal;
+    }
+
+    private int getIntValue(DocumentSnapshot doc, String field, int defaultVal) {
+        Object val = doc.get(field);
+        if (val instanceof Number) {
+            return ((Number) val).intValue();
+        }
+        return defaultVal;
+    }
+
+    private boolean getBoolValue(DocumentSnapshot doc, String field, boolean defaultVal) {
+        Boolean val = doc.getBoolean(field);
+        return val != null ? val : defaultVal;
     }
 
     // ==============================================================================
@@ -90,7 +136,7 @@ public class BackendSyncManager {
 
     // CALLBACK FOR RETRIEVING ALL CURRENTLY OCCUPIED TABLES
     public interface OccupiedTablesCallback {
-        void onResult(java.util.Set<String> occupiedTables);
+        void onResult(Set<String> occupiedTables);
     }
 
     // ==============================================================================
@@ -98,70 +144,119 @@ public class BackendSyncManager {
     // ==============================================================================
 
     /**
-     * TO CHECK IF A GIVEN TABLE IS OCCUPIED (FIRST ASKS SERVER, FALLS BACK TO LOCAL)
-     * 
-     * @param tableCode Designated table code
-     * @param callback Result listener returned on UI thread
+     * TO CHECK IF A GIVEN TABLE IS OCCUPIED (FIRST QUERIES FIRESTORE, FALLS BACK TO LOCAL)
      */
     public void checkTableOccupied(String tableCode, TableOccupiedCallback callback) {
-        executor.execute(() -> {
-            boolean occupied = false;
-            try {
-                // NORMALIZE AND URL-ENCODE TABLE NAME
-                String norm = AuthManager.formatTableCode(tableCode);
-                if (norm == null) norm = tableCode != null ? tableCode.trim() : "";
-                String encoded = java.net.URLEncoder.encode(norm, "UTF-8");
+        String norm = AuthManager.formatTableCode(tableCode);
+        if (norm == null) norm = tableCode != null ? tableCode.trim() : "";
+        final String targetNorm = norm;
+        final String docId = tableDocId(norm);
 
-                // QUERY SERVER OCCUPANCY ENDPOINT
-                String response = get(BASE_URL + "/api/tables/" + encoded + "/occupied");
-                if (response != null) {
-                    JSONObject obj = new JSONObject(response);
-                    occupied = obj.optBoolean("isOccupied", false);
-                } else {
-                    // FALLBACK TO LOCAL IN-MEMORY REPOSITORY AND TIMER STATE
-                    occupied = OrderRepository.getInstance().hasInitialOrder(norm)
-                            || (TableTimerManager.getInstance().isTimerStarted(norm) && !TableTimerManager.getInstance().isTableCheckedOut(norm));
-                }
-            } catch (Exception e) {
-                // FALLBACK TO LOCAL IN-MEMORY STATE ON NETWORK EXCEPTION
-                String norm = AuthManager.formatTableCode(tableCode);
-                if (norm == null) norm = tableCode != null ? tableCode.trim() : "";
-                occupied = OrderRepository.getInstance().hasInitialOrder(norm)
-                        || (TableTimerManager.getInstance().isTimerStarted(norm) && !TableTimerManager.getInstance().isTableCheckedOut(norm));
-            }
-
-            final boolean result = occupied;
+        FirebaseFirestore db = getDb();
+        if (db == null) {
+            boolean localOccupied = isLocallyOccupied(targetNorm);
             mainHandler.post(() -> {
-                if (callback != null) callback.onResult(result);
+                if (callback != null) callback.onResult(localOccupied);
             });
-        });
+            return;
+        }
+
+        db.collection(COL_TABLE_SESSIONS).document(docId).get()
+                .addOnSuccessListener(sessDoc -> {
+                    boolean timerStarted = sessDoc.exists() && getBoolValue(sessDoc, "timerStarted", false);
+                    boolean isCheckedOut = sessDoc.exists() && getBoolValue(sessDoc, "isCheckedOut", false);
+                    if (isCheckedOut) {
+                        mainHandler.post(() -> {
+                            if (callback != null) callback.onResult(false);
+                        });
+                        return;
+                    }
+                    db.collection(COL_ORDERS).get()
+                            .addOnSuccessListener(orderSnap -> {
+                                int activeOrders = 0;
+                                for (DocumentSnapshot doc : orderSnap.getDocuments()) {
+                                    String t = doc.getString("tableCode");
+                                    String st = doc.getString("status");
+                                    if (t != null && t.trim().equalsIgnoreCase(targetNorm)
+                                            && !"CHECKED_OUT".equalsIgnoreCase(st)) {
+                                        activeOrders++;
+                                    }
+                                }
+                                boolean occupied = activeOrders > 0 || timerStarted;
+                                mainHandler.post(() -> {
+                                    if (callback != null) callback.onResult(occupied);
+                                });
+                            })
+                            .addOnFailureListener(e -> {
+                                boolean occupied = timerStarted || isLocallyOccupied(targetNorm);
+                                mainHandler.post(() -> {
+                                    if (callback != null) callback.onResult(occupied);
+                                });
+                            });
+                })
+                .addOnFailureListener(e -> {
+                    boolean localOccupied = isLocallyOccupied(targetNorm);
+                    mainHandler.post(() -> {
+                        if (callback != null) callback.onResult(localOccupied);
+                    });
+                });
+    }
+
+    private boolean isLocallyOccupied(String norm) {
+        return OrderRepository.getInstance().hasInitialOrder(norm)
+                || (TableTimerManager.getInstance().isTimerStarted(norm)
+                && !TableTimerManager.getInstance().isTableCheckedOut(norm));
     }
 
     /**
-     * TO FETCH THE SET OF ALL OCCUPIED TABLE CODES FROM SERVER
-     * 
-     * @param callback Set listener returned on UI thread
+     * TO FETCH THE SET OF ALL OCCUPIED TABLE CODES FROM CLOUD FIRESTORE
      */
     public void getOccupiedTables(OccupiedTablesCallback callback) {
-        executor.execute(() -> {
-            java.util.Set<String> set = new java.util.HashSet<>();
-            try {
-                String response = get(BASE_URL + "/api/tables/occupied");
-                if (response != null) {
-                    JSONArray arr = new JSONArray(response);
-                    for (int i = 0; i < arr.length(); i++) {
-                        String t = arr.getString(i);
-                        set.add(t.toUpperCase(java.util.Locale.US));
-                        String formatted = AuthManager.formatTableCode(t);
-                        if (formatted != null) set.add(formatted.toUpperCase(java.util.Locale.US));
-                    }
-                }
-            } catch (Exception ignored) {}
-
+        FirebaseFirestore db = getDb();
+        if (db == null) {
             mainHandler.post(() -> {
-                if (callback != null) callback.onResult(set);
+                if (callback != null) callback.onResult(new HashSet<>());
             });
-        });
+            return;
+        }
+
+        Set<String> occupied = new HashSet<>();
+        db.collection(COL_ORDERS).get()
+                .addOnSuccessListener(orderSnap -> {
+                    for (DocumentSnapshot doc : orderSnap.getDocuments()) {
+                        String st = doc.getString("status");
+                        String t = doc.getString("tableCode");
+                        if (t != null && !"CHECKED_OUT".equalsIgnoreCase(st)) {
+                            addTableVariants(occupied, t);
+                        }
+                    }
+                    db.collection(COL_TABLE_SESSIONS).get()
+                            .addOnSuccessListener(sessSnap -> {
+                                for (DocumentSnapshot doc : sessSnap.getDocuments()) {
+                                    boolean started = getBoolValue(doc, "timerStarted", false);
+                                    boolean checkedOut = getBoolValue(doc, "isCheckedOut", false);
+                                    String t = doc.getString("tableCode");
+                                    if (started && !checkedOut && t != null) {
+                                        addTableVariants(occupied, t);
+                                    }
+                                }
+                                mainHandler.post(() -> {
+                                    if (callback != null) callback.onResult(occupied);
+                                });
+                            })
+                            .addOnFailureListener(e -> mainHandler.post(() -> {
+                                if (callback != null) callback.onResult(occupied);
+                            }));
+                })
+                .addOnFailureListener(e -> mainHandler.post(() -> {
+                    if (callback != null) callback.onResult(occupied);
+                }));
+    }
+
+    private void addTableVariants(Set<String> set, String tableCode) {
+        set.add(tableCode.trim().toUpperCase(Locale.US));
+        String formatted = AuthManager.formatTableCode(tableCode);
+        if (formatted != null) set.add(formatted.toUpperCase(Locale.US));
     }
 
     // ==============================================================================
@@ -169,476 +264,695 @@ public class BackendSyncManager {
     // ==============================================================================
 
     /**
-     * TO SEND A NEW CUSTOMER ORDER TO THE BACKEND DATABASE
-     * Sends order ticket to the [Orders] database table via REST POST endpoint /api/orders.
-     * Automatically falls back to thread-safe local OrderRepository if the device is offline.
-     * 
-     * @param order The BacksiteOrder to submit
-     * @param onComplete Optional runnable executed on UI thread when done
+     * TO SEND A NEW CUSTOMER ORDER TO CLOUD FIRESTORE [orders] COLLECTION
      */
     public void sendOrder(BacksiteOrder order, Runnable onComplete) {
-        executor.execute(() -> {
-            try {
-                // BUILD JSON PAYLOAD FOR ORDER
-                JSONObject json = new JSONObject();
-                json.put("orderId", order.getOrderId());
-                json.put("tableCode", order.getTableCode());
-                json.put("headCount", order.getHeadCount());
-                json.put("setMeal", order.getSetMeal());
-                json.put("isAddon", order.isAddon());
+        FirebaseFirestore db = getDb();
+        if (db == null || order == null) {
+            postComplete(onComplete);
+            return;
+        }
 
-                // ATTACH ITEMS ARRAY
-                JSONArray itemsArr = new JSONArray();
-                for (String it : order.getItems()) {
-                    itemsArr.put(it);
-                }
-                json.put("items", itemsArr);
+        Map<String, Object> data = new HashMap<>();
+        data.put("orderId", order.getOrderId());
+        data.put("tableCode", order.getTableCode());
+        data.put("headCount", order.getHeadCount());
+        data.put("discountCount", order.getDiscountCount());
+        data.put("setMeal", order.getSetMeal());
+        data.put("items", order.getItems() != null ? new ArrayList<>(order.getItems()) : new ArrayList<>());
+        data.put("isAddon", order.isAddon());
+        data.put("status", "PREPARING");
+        data.put("createdAt", System.currentTimeMillis());
 
-                // POST TO BACKEND API
-                postJson(BASE_URL + "/api/orders", json.toString());
-            } catch (Exception e) {
-                Log.w(TAG, "Failed to send order to backend (using local fallback): " + e.getMessage());
-            } finally {
-                if (onComplete != null) {
-                    mainHandler.post(onComplete);
-                }
-            }
-        });
+        db.collection(COL_ORDERS).document(order.getOrderId()).set(data)
+                .addOnCompleteListener(task -> {
+                    if (!task.isSuccessful()) {
+                        Log.w(TAG, "sendOrder failed: " + task.getException());
+                    } else if (!order.isAddon() && order.getTableCode() != null && !order.getTableCode().trim().isEmpty()) {
+                        clearSessionAndRequestsInFirestore(db, order.getTableCode(), null);
+                        postComplete(onComplete);
+                        return;
+                    }
+                    postComplete(onComplete);
+                });
     }
 
     /**
-     * TO POLL SERVER AND SYNCHRONIZE ACTIVE ORDERS WITH IN-MEMORY REPOSITORY
-     * Queries latest active tickets from [Orders] table via REST GET endpoint /api/orders.
-     * Updates kitchen KDS and floor pickup queues in real time across all devices.
-     * 
-     * @param onComplete Completion listener on UI thread
+     * TO SYNC ALL ORDERS FROM CLOUD FIRESTORE INTO IN-MEMORY REPOSITORY
      */
     public void syncOrders(Runnable onComplete) {
-        executor.execute(() -> {
-            try {
-                String response = get(BASE_URL + "/api/orders");
-                if (response != null) {
-                    JSONArray arr = new JSONArray(response);
+        FirebaseFirestore db = getDb();
+        if (db == null) {
+            postComplete(onComplete);
+            return;
+        }
 
-                    // UPDATE LOCAL ORDER REPOSITORY WITH SERVER DATA
-                    for (int i = 0; i < arr.length(); i++) {
-                        JSONObject obj = arr.getJSONObject(i);
-                        String id = obj.optString("orderId");
-                        String table = obj.optString("tableCode");
-                        int head = obj.optInt("headCount", 2);
-                        String set = obj.optString("setMeal");
-                        boolean addon = obj.optBoolean("isAddon", false);
-                        String statusStr = obj.optString("status", "PREPARING");
+        db.collection(COL_ORDERS).orderBy("createdAt", Query.Direction.ASCENDING).get()
+                .addOnSuccessListener(snapshot -> {
+                    Set<String> serverIds = new HashSet<>();
+                    for (DocumentSnapshot doc : snapshot.getDocuments()) {
+                        String id = doc.getString("orderId");
+                        if (id == null || id.isEmpty()) id = doc.getId();
+                        serverIds.add(id.toUpperCase(Locale.US));
 
-                        JSONArray itemsArr = obj.optJSONArray("items");
+                        String table = doc.getString("tableCode");
+                        if (table == null) table = "Table 1";
+                        int head = getIntValue(doc, "headCount", 2);
+                        int discount = getIntValue(doc, "discountCount", 0);
+                        String set = doc.getString("setMeal");
+                        if (set == null) set = "SET MEAL A";
+                        boolean addon = getBoolValue(doc, "isAddon", false);
+                        String statusStr = doc.getString("status");
+                        if (statusStr == null) statusStr = "PREPARING";
+
                         List<String> items = new ArrayList<>();
-                        if (itemsArr != null) {
-                            for (int j = 0; j < itemsArr.length(); j++) {
-                                items.add(itemsArr.getString(j));
+                        Object rawItems = doc.get("items");
+                        if (rawItems instanceof List<?>) {
+                            for (Object entry : (List<?>) rawItems) {
+                                if (entry != null) items.add(String.valueOf(entry));
                             }
                         }
 
-                        // CHECK EXISTING ORDER BY ID
                         BacksiteOrder existing = OrderRepository.getInstance().findById(id);
                         if (existing == null) {
-                            BacksiteOrder newOrder = OrderRepository.getInstance().createOrderWithId(id, table, head, set, items, addon);
-                            if ("READY_FOR_PICKUP".equalsIgnoreCase(statusStr)) newOrder.markReady();
-                            else if ("SERVED".equalsIgnoreCase(statusStr)) newOrder.markServed();
-                            else if ("CHECKED_OUT".equalsIgnoreCase(statusStr)) newOrder.markCheckedOut();
+                            BacksiteOrder newOrder = OrderRepository.getInstance()
+                                    .createOrderWithId(id, table, head, set, items, addon, discount);
+                            applyStatusString(newOrder, statusStr);
+                        } else if (!existing.getTableCode().equalsIgnoreCase(table)) {
+                            OrderRepository.getInstance().removeOrder(id);
+                            BacksiteOrder replaced = OrderRepository.getInstance()
+                                    .createOrderWithId(id, table, head, set, items, addon, discount);
+                            applyStatusString(replaced, statusStr);
                         } else {
-                            if (!existing.getTableCode().equalsIgnoreCase(table)) {
-                                OrderRepository.getInstance().removeOrder(id);
-                                BacksiteOrder replaced = OrderRepository.getInstance().createOrderWithId(id, table, head, set, items, addon);
-                                if ("READY_FOR_PICKUP".equalsIgnoreCase(statusStr)) replaced.markReady();
-                                else if ("SERVED".equalsIgnoreCase(statusStr)) replaced.markServed();
-                                else if ("CHECKED_OUT".equalsIgnoreCase(statusStr)) replaced.markCheckedOut();
-                            } else {
-                                if ("READY_FOR_PICKUP".equalsIgnoreCase(statusStr) && existing.isPreparing()) {
-                                    existing.markReady();
-                                } else if ("SERVED".equalsIgnoreCase(statusStr) && !existing.isServed()) {
-                                    existing.markServed();
-                                } else if ("CHECKED_OUT".equalsIgnoreCase(statusStr) && !existing.isCheckedOut()) {
-                                    existing.markCheckedOut();
-                                }
+                            existing.setDiscountCount(discount);
+                            if ("READY_FOR_PICKUP".equalsIgnoreCase(statusStr) && existing.isPreparing()) {
+                                existing.markReady();
+                            } else if ("SERVED".equalsIgnoreCase(statusStr) && !existing.isServed() && !existing.isCheckedOut()) {
+                                existing.markServed();
+                            } else if ("CHECKED_OUT".equalsIgnoreCase(statusStr) && !existing.isCheckedOut()) {
+                                existing.markCheckedOut();
                             }
                         }
                     }
-                }
-            } catch (Exception e) {
-                Log.w(TAG, "Sync orders failed: " + e.getMessage());
-            } finally {
-                if (onComplete != null) {
-                    mainHandler.post(onComplete);
-                }
-            }
-        });
+
+                    // Remove local orders no longer on server (e.g. after Admin reset)
+                    List<String> toRemove = new ArrayList<>();
+                    for (BacksiteOrder local : OrderRepository.getInstance().getAllOrders()) {
+                        if (!serverIds.contains(local.getOrderId().toUpperCase(Locale.US))) {
+                            toRemove.add(local.getOrderId());
+                        }
+                    }
+                    for (String remId : toRemove) {
+                        OrderRepository.getInstance().removeOrder(remId);
+                    }
+
+                    postComplete(onComplete);
+                })
+                .addOnFailureListener(e -> {
+                    Log.w(TAG, "syncOrders failed: " + e.getMessage());
+                    postComplete(onComplete);
+                });
+    }
+
+    private void applyStatusString(BacksiteOrder order, String statusStr) {
+        if ("READY_FOR_PICKUP".equalsIgnoreCase(statusStr)) order.markReady();
+        else if ("SERVED".equalsIgnoreCase(statusStr)) order.markServed();
+        else if ("CHECKED_OUT".equalsIgnoreCase(statusStr)) order.markCheckedOut();
     }
 
     // ==============================================================================
     // ORDER STATUS TRANSITIONS (KITCHEN & FLOOR WORKFLOW)
     // ==============================================================================
 
-    // TO MARK ORDER AS READY FOR PICKUP ON SERVER
+    // TO MARK ORDER AS READY FOR PICKUP IN FIRESTORE
     public void markOrderReady(String orderId, Runnable onComplete) {
-        executor.execute(() -> {
-            try {
-                postJson(BASE_URL + "/api/orders/" + orderId + "/ready", "{}");
-            } catch (Exception e) {
-                Log.w(TAG, "markOrderReady error: " + e.getMessage());
-            } finally {
-                if (onComplete != null) mainHandler.post(onComplete);
-            }
-        });
+        FirebaseFirestore db = getDb();
+        if (db == null || orderId == null) {
+            postComplete(onComplete);
+            return;
+        }
+        db.collection(COL_ORDERS).document(orderId)
+                .update("status", "READY_FOR_PICKUP")
+                .addOnCompleteListener(t -> postComplete(onComplete));
     }
 
-    // TO MARK ORDER AS SERVED / DELIVERED TO TABLE ON SERVER
+    // TO MARK ORDER AS SERVED / DELIVERED & START 1-HOUR TABLE TIMER IN FIRESTORE
     public void markOrderDelivered(String orderId, Runnable onComplete) {
-        executor.execute(() -> {
-            try {
-                postJson(BASE_URL + "/api/orders/" + orderId + "/deliver", "{}");
-            } catch (Exception e) {
-                Log.w(TAG, "markOrderDelivered error: " + e.getMessage());
-            } finally {
-                if (onComplete != null) mainHandler.post(onComplete);
-            }
-        });
+        FirebaseFirestore db = getDb();
+        if (db == null || orderId == null) {
+            postComplete(onComplete);
+            return;
+        }
+        db.collection(COL_ORDERS).document(orderId).get()
+                .addOnSuccessListener(doc -> {
+                    String tableCode = doc.exists() ? doc.getString("tableCode") : null;
+                    boolean isAddon = doc.exists() && getBoolValue(doc, "isAddon", false);
+
+                    db.collection(COL_ORDERS).document(orderId).update("status", "SERVED")
+                            .addOnCompleteListener(updTask -> {
+                                if (!isAddon && tableCode != null && !tableCode.trim().isEmpty()) {
+                                    long now = System.currentTimeMillis();
+                                    String docId = tableDocId(tableCode);
+                                    Map<String, Object> session = new HashMap<>();
+                                    session.put("tableCode", docId);
+                                    session.put("timerStarted", true);
+                                    session.put("startTime", now);
+                                    session.put("expiryTime", now + TableTimerManager.ONE_HOUR_MILLIS);
+                                    session.put("isCheckedOut", false);
+                                    session.put("isPaused", false);
+                                    session.put("pausedRemainingMs", 0L);
+
+                                    db.collection(COL_TABLE_SESSIONS).document(docId).set(session)
+                                            .addOnCompleteListener(t -> postComplete(onComplete));
+                                } else {
+                                    postComplete(onComplete);
+                                }
+                            });
+                })
+                .addOnFailureListener(e -> postComplete(onComplete));
     }
 
     // ==============================================================================
-    // TABLE TIMER SYNCHRONIZATION & EXTENSIONS
+    // TABLE TIMER SYNCHRONIZATION, PAUSE/RESUME & EXTENSIONS
     // ==============================================================================
 
     /**
-     * TO SYNC ACTIVE COUNTDOWN TIMER FOR A SPECIFIC TABLE
-     * Queries [TableSessions] table via REST GET endpoint /api/tables/{tableCode}/timer.
-     * Synchronizes remaining countdown milliseconds across customer and staff screens.
-     * 
-     * @param tableCode Designated table code
-     * @param callback Callback returning timer status
+     * TO SYNC ACTIVE COUNTDOWN TIMER FOR A SPECIFIC TABLE FROM FIRESTORE
      */
     public void syncTimer(String tableCode, TimerCallback callback) {
-        executor.execute(() -> {
-            try {
-                String response = get(BASE_URL + "/api/tables/" + tableCode + "/timer");
-                if (response != null && callback != null) {
-                    JSONObject obj = new JSONObject(response);
-                    boolean started = obj.optBoolean("isStarted", false);
-                    long remaining = obj.optLong("remainingMillis", 3600000L);
-                    String formatted = obj.optString("formattedTime", "60:00");
-                    boolean expired = obj.optBoolean("isExpired", false);
-                    boolean checkedOut = obj.optBoolean("isCheckedOut", false);
+        FirebaseFirestore db = getDb();
+        if (db == null) return;
+
+        String docId = tableDocId(tableCode);
+        db.collection(COL_TABLE_SESSIONS).document(docId).get()
+                .addOnSuccessListener(doc -> {
+                    long now = System.currentTimeMillis();
+                    boolean started = doc.exists() && getBoolValue(doc, "timerStarted", false);
+                    boolean checkedOut = doc.exists() && getBoolValue(doc, "isCheckedOut", false);
+                    boolean isPaused = doc.exists() && getBoolValue(doc, "isPaused", false);
+                    long expiry = doc.exists() ? getLongValue(doc, "expiryTime", now + TableTimerManager.ONE_HOUR_MILLIS) : 0L;
+                    long pausedRem = doc.exists() ? getLongValue(doc, "pausedRemainingMs", 0L) : 0L;
+
+                    long remaining = doc.exists()
+                            ? (isPaused ? Math.max(0L, pausedRem) : Math.max(0L, expiry - now))
+                            : TableTimerManager.ONE_HOUR_MILLIS;
+                    boolean expired = !isPaused && started && remaining <= 0;
+                    long totalSecs = remaining / 1000L;
+                    String formatted = String.format(Locale.US, "%02d:%02d", totalSecs / 60L, totalSecs % 60L);
 
                     if (checkedOut) {
                         TableTimerManager.getInstance().checkoutTable(tableCode);
                     } else if (started) {
-                        TableTimerManager.getInstance().syncTimer(tableCode, remaining);
+                        TableTimerManager.getInstance().syncTimer(tableCode, remaining, isPaused);
                     } else {
                         TableTimerManager.getInstance().resetTable(tableCode);
                     }
 
-                    mainHandler.post(() -> callback.onTimerSync(started, remaining, formatted, expired));
-                }
-            } catch (Exception e) {
-                Log.w(TAG, "syncTimer error: " + e.getMessage());
-            }
-        });
+                    if (callback != null) {
+                        mainHandler.post(() -> callback.onTimerSync(started, remaining, formatted, expired));
+                    }
+                })
+                .addOnFailureListener(e -> Log.w(TAG, "syncTimer error: " + e.getMessage()));
     }
 
-    // TO SYNC TIMERS FOR ALL ACTIVE TABLES
+    // TO SYNC TIMERS FOR ALL ACTIVE TABLES FROM FIRESTORE
     public void syncAllTimers(Runnable onComplete) {
-        executor.execute(() -> {
-            try {
-                String response = get(BASE_URL + "/api/tables/timers");
-                if (response != null) {
-                    JSONArray arr = new JSONArray(response);
-                    for (int i = 0; i < arr.length(); i++) {
-                        JSONObject obj = arr.getJSONObject(i);
-                        String table = obj.optString("tableCode");
-                        boolean started = obj.optBoolean("isStarted", false);
-                        long remaining = obj.optLong("remainingMillis", 3600000L);
-                        boolean checkedOut = obj.optBoolean("isCheckedOut", false);
+        FirebaseFirestore db = getDb();
+        if (db == null) {
+            postComplete(onComplete);
+            return;
+        }
+
+        db.collection(COL_TABLE_SESSIONS).get()
+                .addOnSuccessListener(snapshot -> {
+                    long now = System.currentTimeMillis();
+                    for (DocumentSnapshot doc : snapshot.getDocuments()) {
+                        String table = doc.getString("tableCode");
+                        if (table == null) table = doc.getId();
+                        boolean started = getBoolValue(doc, "timerStarted", false);
+                        boolean checkedOut = getBoolValue(doc, "isCheckedOut", false);
+                        boolean isPaused = getBoolValue(doc, "isPaused", false);
+                        long expiry = getLongValue(doc, "expiryTime", now + TableTimerManager.ONE_HOUR_MILLIS);
+                        long pausedRem = getLongValue(doc, "pausedRemainingMs", 0L);
+                        long remaining = isPaused ? Math.max(0L, pausedRem) : Math.max(0L, expiry - now);
+
                         if (checkedOut) {
                             TableTimerManager.getInstance().checkoutTable(table);
                         } else if (started) {
-                            TableTimerManager.getInstance().syncTimer(table, remaining);
+                            TableTimerManager.getInstance().syncTimer(table, remaining, isPaused);
                         } else {
                             TableTimerManager.getInstance().resetTable(table);
                         }
                     }
-                }
-            } catch (Exception e) {
-                Log.w(TAG, "syncAllTimers error: " + e.getMessage());
-            } finally {
-                if (onComplete != null) mainHandler.post(onComplete);
-            }
-        });
+                    postComplete(onComplete);
+                })
+                .addOnFailureListener(e -> {
+                    Log.w(TAG, "syncAllTimers error: " + e.getMessage());
+                    postComplete(onComplete);
+                });
     }
 
-    // TO RESET A TABLE SESSION LOCALLY AND ON SERVER
+    // TO RESET A TABLE SESSION LOCALLY AND IN FIRESTORE
     public void resetTableSession(String tableCode, Runnable onComplete) {
         TableTimerManager.getInstance().resetTable(tableCode);
-        executor.execute(() -> {
-            try {
-                postJson(BASE_URL + "/api/tables/" + tableCode + "/reset-session", "{}");
-            } catch (Exception e) {
-                Log.w(TAG, "resetTableSession error: " + e.getMessage());
-            } finally {
-                if (onComplete != null) mainHandler.post(onComplete);
-            }
-        });
+        FirebaseFirestore db = getDb();
+        if (db == null) {
+            postComplete(onComplete);
+            return;
+        }
+        clearSessionAndRequestsInFirestore(db, tableCode, () -> postComplete(onComplete));
     }
 
-    // TO CHECK OUT A TABLE ON BACKEND DATABASE
+    private void clearSessionAndRequestsInFirestore(FirebaseFirestore db, String tableCode, Runnable done) {
+        String docId = tableDocId(tableCode);
+        db.collection(COL_TABLE_SESSIONS).document(docId).delete()
+                .addOnCompleteListener(t -> {
+                    db.collection(COL_SERVICE_REQUESTS).get()
+                            .addOnSuccessListener(reqSnap -> {
+                                WriteBatch batch = db.batch();
+                                for (DocumentSnapshot doc : reqSnap.getDocuments()) {
+                                    String tCode = doc.getString("tableCode");
+                                    if (tCode != null && tCode.trim().equalsIgnoreCase(docId)) {
+                                        batch.delete(doc.getReference());
+                                    }
+                                }
+                                batch.commit().addOnCompleteListener(bt -> {
+                                    if (done != null) done.run();
+                                });
+                            })
+                            .addOnFailureListener(e -> {
+                                if (done != null) done.run();
+                            });
+                });
+    }
+
+    // TO CHECK OUT A TABLE IN CLOUD FIRESTORE
     public void checkoutTableOnBackend(String tableCode, Runnable onComplete) {
-        executor.execute(() -> {
-            try {
-                postJson(BASE_URL + "/api/tables/" + tableCode + "/checkout", "{}");
-            } catch (Exception e) {
-                Log.w(TAG, "checkoutTableOnBackend error: " + e.getMessage());
-            } finally {
-                if (onComplete != null) mainHandler.post(onComplete);
-            }
-        });
+        checkoutTableOnBackend(tableCode, -1, onComplete);
     }
 
-    // TO EXTEND TABLE DINING TIME (+15m, +30m, +1h) ON SERVER
+    // TO CHECK OUT A TABLE WITH STAFF-VERIFIED PWD/SENIOR DISCOUNT COUNT
+    public void checkoutTableOnBackend(String tableCode, int verifiedDiscountCount, Runnable onComplete) {
+        FirebaseFirestore db = getDb();
+        if (db == null) {
+            postComplete(onComplete);
+            return;
+        }
+
+        String docId = tableDocId(tableCode);
+        long now = System.currentTimeMillis();
+        Map<String, Object> session = new HashMap<>();
+        session.put("tableCode", docId);
+        session.put("timerStarted", true);
+        session.put("startTime", now);
+        session.put("expiryTime", 0L);
+        session.put("isCheckedOut", true);
+        session.put("isPaused", false);
+        session.put("pausedRemainingMs", 0L);
+
+        db.collection(COL_TABLE_SESSIONS).document(docId).set(session)
+                .addOnCompleteListener(sessTask -> {
+                    db.collection(COL_ORDERS).get()
+                            .addOnSuccessListener(orderSnap -> {
+                                WriteBatch batch = db.batch();
+                                for (DocumentSnapshot doc : orderSnap.getDocuments()) {
+                                    String t = doc.getString("tableCode");
+                                    if (t != null && t.trim().equalsIgnoreCase(docId)) {
+                                        if (verifiedDiscountCount >= 0) {
+                                            int head = getIntValue(doc, "headCount", 2);
+                                            int safeDiscount = Math.max(0, Math.min(head, verifiedDiscountCount));
+                                            batch.update(doc.getReference(),
+                                                    "status", "CHECKED_OUT",
+                                                    "discountCount", safeDiscount);
+                                        } else {
+                                            batch.update(doc.getReference(), "status", "CHECKED_OUT");
+                                        }
+                                    }
+                                }
+                                db.collection(COL_SERVICE_REQUESTS).get()
+                                        .addOnSuccessListener(reqSnap -> {
+                                            for (DocumentSnapshot doc : reqSnap.getDocuments()) {
+                                                String t = doc.getString("tableCode");
+                                                if (t != null && t.trim().equalsIgnoreCase(docId)) {
+                                                    batch.delete(doc.getReference());
+                                                }
+                                            }
+                                            batch.commit().addOnCompleteListener(bt -> postComplete(onComplete));
+                                        })
+                                        .addOnFailureListener(e -> batch.commit().addOnCompleteListener(bt -> postComplete(onComplete)));
+                            })
+                            .addOnFailureListener(e -> postComplete(onComplete));
+                });
+    }
+
+    // TO EXTEND TABLE DINING TIME (+15m, +30m, +1h) IN FIRESTORE
     public void extendTimer(String tableCode, long additionalMillis, Runnable onComplete) {
-        executor.execute(() -> {
-            try {
-                JSONObject json = new JSONObject();
-                json.put("additionalMillis", additionalMillis);
-                postJson(BASE_URL + "/api/tables/" + tableCode + "/extend", json.toString());
-            } catch (Exception e) {
-                Log.w(TAG, "extendTimer error: " + e.getMessage());
-            } finally {
-                if (onComplete != null) mainHandler.post(onComplete);
-            }
-        });
+        FirebaseFirestore db = getDb();
+        if (db == null) {
+            postComplete(onComplete);
+            return;
+        }
+
+        String docId = tableDocId(tableCode);
+        long now = System.currentTimeMillis();
+        db.collection(COL_TABLE_SESSIONS).document(docId).get()
+                .addOnSuccessListener(doc -> {
+                    if (doc.exists()) {
+                        boolean isPaused = getBoolValue(doc, "isPaused", false);
+                        if (isPaused) {
+                            long pausedRem = getLongValue(doc, "pausedRemainingMs", 0L);
+                            db.collection(COL_TABLE_SESSIONS).document(docId)
+                                    .update("pausedRemainingMs", Math.max(0L, pausedRem) + additionalMillis)
+                                    .addOnCompleteListener(t -> postComplete(onComplete));
+                        } else {
+                            long currExp = getLongValue(doc, "expiryTime", now);
+                            long newExp = Math.max(now, currExp) + additionalMillis;
+                            db.collection(COL_TABLE_SESSIONS).document(docId)
+                                    .update("expiryTime", newExp)
+                                    .addOnCompleteListener(t -> postComplete(onComplete));
+                        }
+                    } else {
+                        Map<String, Object> session = new HashMap<>();
+                        session.put("tableCode", docId);
+                        session.put("timerStarted", true);
+                        session.put("startTime", now);
+                        session.put("expiryTime", now + TableTimerManager.ONE_HOUR_MILLIS + additionalMillis);
+                        session.put("isCheckedOut", false);
+                        session.put("isPaused", false);
+                        session.put("pausedRemainingMs", 0L);
+                        db.collection(COL_TABLE_SESSIONS).document(docId).set(session)
+                                .addOnCompleteListener(t -> postComplete(onComplete));
+                    }
+                })
+                .addOnFailureListener(e -> postComplete(onComplete));
+    }
+
+    // TO PAUSE A TABLE TIMER IN FIRESTORE (ACCIDENT / EMERGENCY HOLD)
+    public void pauseTimer(String tableCode, Runnable onComplete) {
+        FirebaseFirestore db = getDb();
+        if (db == null) {
+            postComplete(onComplete);
+            return;
+        }
+
+        String docId = tableDocId(tableCode);
+        long now = System.currentTimeMillis();
+        db.collection(COL_TABLE_SESSIONS).document(docId).get()
+                .addOnSuccessListener(doc -> {
+                    if (!doc.exists()) {
+                        postComplete(onComplete);
+                        return;
+                    }
+                    boolean alreadyPaused = getBoolValue(doc, "isPaused", false);
+                    long rem = alreadyPaused
+                            ? getLongValue(doc, "pausedRemainingMs", 0L)
+                            : Math.max(0L, getLongValue(doc, "expiryTime", now) - now);
+                    Map<String, Object> updates = new HashMap<>();
+                    updates.put("isPaused", true);
+                    updates.put("pausedRemainingMs", Math.max(0L, rem));
+                    db.collection(COL_TABLE_SESSIONS).document(docId).update(updates)
+                            .addOnCompleteListener(t -> postComplete(onComplete));
+                })
+                .addOnFailureListener(e -> postComplete(onComplete));
+    }
+
+    // TO RESUME A PAUSED TABLE TIMER IN FIRESTORE
+    public void resumeTimer(String tableCode, Runnable onComplete) {
+        FirebaseFirestore db = getDb();
+        if (db == null) {
+            postComplete(onComplete);
+            return;
+        }
+
+        String docId = tableDocId(tableCode);
+        long now = System.currentTimeMillis();
+        db.collection(COL_TABLE_SESSIONS).document(docId).get()
+                .addOnSuccessListener(doc -> {
+                    if (!doc.exists()) {
+                        postComplete(onComplete);
+                        return;
+                    }
+                    long rem = Math.max(0L, getLongValue(doc, "pausedRemainingMs", 0L));
+                    Map<String, Object> updates = new HashMap<>();
+                    updates.put("isPaused", false);
+                    updates.put("pausedRemainingMs", 0L);
+                    updates.put("expiryTime", now + rem);
+                    db.collection(COL_TABLE_SESSIONS).document(docId).update(updates)
+                            .addOnCompleteListener(t -> postComplete(onComplete));
+                })
+                .addOnFailureListener(e -> postComplete(onComplete));
     }
 
     // ==============================================================================
     // SERVICE REQUESTS & FLOOR CALLS
     // ==============================================================================
 
-    // TO SEND A CUSTOMER SERVICE CALL OR BILL-OUT REQUEST TO SERVER
-    // Saves assistance notification to [ServiceRequests] table via /api/requests
-    // Triggers real-time alert banner on Floor Staff console
+    // TO SEND A CUSTOMER SERVICE CALL OR BILL-OUT REQUEST TO FIRESTORE
     public void sendRequest(String tableCode, String message, boolean isCheckout, int totalBill, Runnable onComplete) {
-        executor.execute(() -> {
-            try {
-                JSONObject json = new JSONObject();
-                json.put("tableCode", tableCode);
-                json.put("message", message);
-                json.put("isCheckout", isCheckout);
-                json.put("totalBill", totalBill);
-                postJson(BASE_URL + "/api/requests", json.toString());
-            } catch (Exception e) {
-                Log.w(TAG, "sendRequest error: " + e.getMessage());
-            } finally {
-                if (onComplete != null) mainHandler.post(onComplete);
-            }
-        });
+        FirebaseFirestore db = getDb();
+        if (db == null) {
+            postComplete(onComplete);
+            return;
+        }
+
+        long now = System.currentTimeMillis();
+        String id = "REQ-" + (now % 100000L);
+        Map<String, Object> req = new HashMap<>();
+        req.put("id", id);
+        req.put("tableCode", tableCode != null ? tableCode : "Table 1");
+        req.put("message", message != null ? message : "");
+        req.put("isCheckout", isCheckout);
+        req.put("totalBill", Math.max(0, totalBill));
+        req.put("createdAt", now);
+
+        db.collection(COL_SERVICE_REQUESTS).document(id).set(req)
+                .addOnCompleteListener(t -> postComplete(onComplete));
     }
 
-    // TO SYNC ACTIVE SERVICE REQUESTS FROM SERVER
+    // TO SYNC ACTIVE SERVICE REQUESTS FROM FIRESTORE
     public void syncRequests(Runnable onComplete) {
-        executor.execute(() -> {
-            try {
-                String response = get(BASE_URL + "/api/requests");
-                if (response != null) {
-                    JSONArray arr = new JSONArray(response);
+        FirebaseFirestore db = getDb();
+        if (db == null) {
+            postComplete(onComplete);
+            return;
+        }
+
+        db.collection(COL_SERVICE_REQUESTS).orderBy("createdAt", Query.Direction.ASCENDING).get()
+                .addOnSuccessListener(snapshot -> {
                     List<ServiceRequestManager.Request> list = new ArrayList<>();
-                    for (int i = 0; i < arr.length(); i++) {
-                        JSONObject obj = arr.getJSONObject(i);
-                        String id = obj.optString("id");
-                        String table = obj.optString("tableCode");
-                        String msg = obj.optString("message");
-                        boolean isCo = obj.optBoolean("isCheckout", false);
-                        int tb = obj.optInt("totalBill", 0);
-                        long ts = obj.optLong("createdAt", System.currentTimeMillis());
+                    for (DocumentSnapshot doc : snapshot.getDocuments()) {
+                        String id = doc.getString("id");
+                        if (id == null || id.isEmpty()) id = doc.getId();
+                        String table = doc.getString("tableCode");
+                        String msg = doc.getString("message");
+                        boolean isCo = getBoolValue(doc, "isCheckout", false);
+                        int tb = getIntValue(doc, "totalBill", 0);
+                        long ts = getLongValue(doc, "createdAt", System.currentTimeMillis());
                         list.add(new ServiceRequestManager.Request(id, table, msg, isCo, tb, ts));
                     }
                     ServiceRequestManager.getInstance().setRequests(list);
-                }
-            } catch (Exception e) {
-                Log.w(TAG, "syncRequests error: " + e.getMessage());
-            } finally {
-                if (onComplete != null) mainHandler.post(onComplete);
-            }
-        });
+                    postComplete(onComplete);
+                })
+                .addOnFailureListener(e -> {
+                    Log.w(TAG, "syncRequests error: " + e.getMessage());
+                    postComplete(onComplete);
+                });
     }
 
-    // TO DISMISS A COMPLETED SERVICE REQUEST
+    // TO DISMISS A COMPLETED SERVICE REQUEST IN FIRESTORE
     public void dismissRequest(String id, Runnable onComplete) {
-        executor.execute(() -> {
-            try {
-                postJson(BASE_URL + "/api/requests/" + id + "/dismiss", "{}");
-                ServiceRequestManager.getInstance().dismissRequest(id);
-            } catch (Exception e) {
-                Log.w(TAG, "dismissRequest error: " + e.getMessage());
-            } finally {
-                if (onComplete != null) mainHandler.post(onComplete);
-            }
-        });
+        ServiceRequestManager.getInstance().dismissRequest(id);
+        FirebaseFirestore db = getDb();
+        if (db == null || id == null || id.trim().isEmpty()) {
+            postComplete(onComplete);
+            return;
+        }
+        db.collection(COL_SERVICE_REQUESTS).document(id).delete()
+                .addOnCompleteListener(t -> postComplete(onComplete));
     }
 
     // ==============================================================================
-    // PRICING & AUTH CONFIGURATION SYNCHRONIZATION
+    // PRICING, AUTH & DYNAMIC MENU CONFIGURATION SYNCHRONIZATION
     // ==============================================================================
 
-    // TO SYNC SET MEAL PRICING FROM BACKEND
+    // TO SYNC SET MEAL PRICING FROM FIRESTORE
     public void syncPricing(Runnable onComplete) {
-        executor.execute(() -> {
-            try {
-                String response = get(BASE_URL + "/api/config/pricing");
-                if (response != null) {
-                    JSONObject obj = new JSONObject(response);
-                    int a = obj.optInt("setA", 499);
-                    int b = obj.optInt("setB", 549);
-                    int c = obj.optInt("setC", 599);
-                    SetMeal.updatePrices(a, b, c);
-                }
-            } catch (Exception e) {
-                Log.w(TAG, "syncPricing error: " + e.getMessage());
-            } finally {
-                if (onComplete != null) mainHandler.post(onComplete);
-            }
-        });
+        FirebaseFirestore db = getDb();
+        if (db == null) {
+            postComplete(onComplete);
+            return;
+        }
+
+        db.collection(COL_CONFIG).document(DOC_PRICING).get()
+                .addOnSuccessListener(doc -> {
+                    if (doc.exists()) {
+                        int a = getIntValue(doc, "setA", 499);
+                        int b = getIntValue(doc, "setB", 549);
+                        int c = getIntValue(doc, "setC", 599);
+                        SetMeal.updatePrices(a, b, c);
+                    }
+                    postComplete(onComplete);
+                })
+                .addOnFailureListener(e -> postComplete(onComplete));
     }
 
-    // TO UPDATE SET MEAL PRICING ON BACKEND
+    // TO UPDATE SET MEAL PRICING IN FIRESTORE
     public void updatePricing(int a, int b, int c, Runnable onComplete) {
-        executor.execute(() -> {
-            try {
-                JSONObject json = new JSONObject();
-                json.put("setA", a);
-                json.put("setB", b);
-                json.put("setC", c);
-                postJson(BASE_URL + "/api/config/pricing", json.toString());
-                SetMeal.updatePrices(a, b, c);
-            } catch (Exception e) {
-                Log.w(TAG, "updatePricing error: " + e.getMessage());
-            } finally {
-                if (onComplete != null) mainHandler.post(onComplete);
-            }
-        });
+        SetMeal.updatePrices(a, b, c);
+        FirebaseFirestore db = getDb();
+        if (db == null) {
+            postComplete(onComplete);
+            return;
+        }
+
+        Map<String, Object> data = new HashMap<>();
+        data.put("setA", a);
+        data.put("setB", b);
+        data.put("setC", c);
+        db.collection(COL_CONFIG).document(DOC_PRICING).set(data)
+                .addOnCompleteListener(t -> postComplete(onComplete));
     }
 
-    // TO SYNC STAFF AND ADMIN PASSKEYS FROM BACKEND
+    // TO SYNC STAFF AND ADMIN PASSKEYS FROM FIRESTORE
     public void syncAuth(Runnable onComplete) {
-        executor.execute(() -> {
-            try {
-                String response = get(BASE_URL + "/api/config/auth");
-                if (response != null) {
-                    JSONObject obj = new JSONObject(response);
-                    String staff = obj.optString("staffPasskey", "123");
-                    String admin = obj.optString("adminPasskey", "123");
-                    AuthManager.updatePasskeys(staff, admin);
-                }
-            } catch (Exception e) {
-                Log.w(TAG, "syncAuth error: " + e.getMessage());
-            } finally {
-                if (onComplete != null) mainHandler.post(onComplete);
-            }
-        });
+        FirebaseFirestore db = getDb();
+        if (db == null) {
+            postComplete(onComplete);
+            return;
+        }
+
+        db.collection(COL_CONFIG).document(DOC_AUTH).get()
+                .addOnSuccessListener(doc -> {
+                    if (doc.exists()) {
+                        String staff = doc.getString("staffPasskey");
+                        String admin = doc.getString("adminPasskey");
+                        AuthManager.updatePasskeys(
+                                staff != null ? staff : "123",
+                                admin != null ? admin : "123");
+                    }
+                    postComplete(onComplete);
+                })
+                .addOnFailureListener(e -> postComplete(onComplete));
     }
 
-    // TO UPDATE STAFF AND ADMIN PASSKEYS ON BACKEND
+    // TO UPDATE STAFF AND ADMIN PASSKEYS IN FIRESTORE
     public void updateAuth(String staffPass, String adminPass, Runnable onComplete) {
-        executor.execute(() -> {
-            try {
-                JSONObject json = new JSONObject();
-                json.put("staffPasskey", staffPass);
-                json.put("adminPasskey", adminPass);
-                postJson(BASE_URL + "/api/config/auth", json.toString());
-                AuthManager.updatePasskeys(staffPass, adminPass);
-            } catch (Exception e) {
-                Log.w(TAG, "updateAuth error: " + e.getMessage());
-            } finally {
-                if (onComplete != null) mainHandler.post(onComplete);
-            }
-        });
+        AuthManager.updatePasskeys(staffPass, adminPass);
+        FirebaseFirestore db = getDb();
+        if (db == null) {
+            postComplete(onComplete);
+            return;
+        }
+
+        Map<String, Object> data = new HashMap<>();
+        data.put("staffPasskey", staffPass);
+        data.put("adminPasskey", adminPass);
+        db.collection(COL_CONFIG).document(DOC_AUTH).set(data)
+                .addOnCompleteListener(t -> postComplete(onComplete));
     }
 
-    // TO RESET THE ENTIRE BACKEND DATABASE (USED BY ADMIN)
+    // TO SYNC DYNAMIC MENU AVAILABILITY, CUSTOM PACKAGES/DISHES, AND TABLE CONFIGS
+    public void syncMenuConfig(Runnable onComplete) {
+        FirebaseFirestore db = getDb();
+        if (db == null) {
+            postComplete(onComplete);
+            return;
+        }
+
+        db.collection(COL_CONFIG).document(DOC_MENU).get()
+                .addOnSuccessListener(doc -> {
+                    if (doc.exists() && doc.getData() != null) {
+                        try {
+                            JSONObject json = new JSONObject(doc.getData());
+                            RestaurantConfigManager.getInstance().loadFromJson(json);
+                        } catch (Exception e) {
+                            Log.w(TAG, "syncMenuConfig parse error: " + e.getMessage());
+                        }
+                    }
+                    postComplete(onComplete);
+                })
+                .addOnFailureListener(e -> postComplete(onComplete));
+    }
+
+    // TO PUSH DYNAMIC MENU CONFIGURATION UPDATES TO FIRESTORE
+    public void updateMenuConfig(Runnable onComplete) {
+        FirebaseFirestore db = getDb();
+        if (db == null) {
+            postComplete(onComplete);
+            return;
+        }
+
+        JSONObject json = RestaurantConfigManager.getInstance().toJson();
+        Map<String, Object> data = new HashMap<>();
+        data.put("unavailableItems", jsonArrayToList(json.optJSONArray("unavailableItems")));
+        data.put("customItems", jsonArrayToList(json.optJSONArray("customItems")));
+        data.put("customSets", jsonArrayToList(json.optJSONArray("customSets")));
+        data.put("tableConfigs", jsonArrayToList(json.optJSONArray("tableConfigs")));
+
+        db.collection(COL_CONFIG).document(DOC_MENU).set(data)
+                .addOnCompleteListener(t -> postComplete(onComplete));
+    }
+
+    private List<Object> jsonArrayToList(JSONArray arr) {
+        List<Object> list = new ArrayList<>();
+        if (arr == null) return list;
+        for (int i = 0; i < arr.length(); i++) {
+            Object item = arr.opt(i);
+            if (item instanceof JSONObject) {
+                list.add(jsonObjectToMap((JSONObject) item));
+            } else if (item != null) {
+                list.add(item);
+            }
+        }
+        return list;
+    }
+
+    private Map<String, Object> jsonObjectToMap(JSONObject obj) {
+        Map<String, Object> map = new HashMap<>();
+        if (obj == null) return map;
+        java.util.Iterator<String> keys = obj.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            Object val = obj.opt(key);
+            if (val instanceof JSONArray) {
+                map.put(key, jsonArrayToList((JSONArray) val));
+            } else if (val instanceof JSONObject) {
+                map.put(key, jsonObjectToMap((JSONObject) val));
+            } else if (val != null) {
+                map.put(key, val);
+            }
+        }
+        return map;
+    }
+
+    // ==============================================================================
+    // END-OF-DAY RESTAURANT DATABASE RESET
+    // ==============================================================================
+
+    // TO RESET ORDERS, TABLE SESSIONS, AND SERVICE REQUESTS IN FIRESTORE
     public void resetBackend(Runnable onComplete) {
-        executor.execute(() -> {
-            try {
-                postJson(BASE_URL + "/api/reset", "{}");
-            } catch (Exception e) {
-                Log.w(TAG, "resetBackend error: " + e.getMessage());
-            } finally {
-                if (onComplete != null) mainHandler.post(onComplete);
-            }
-        });
-    }
-
-    // ==============================================================================
-    // LOW-LEVEL HTTP NETWORK HELPER METHODS (GET & POST)
-    // ==============================================================================
-
-    /**
-     * TO EXECUTE AN HTTP GET REQUEST
-     * 
-     * @param urlStr Remote server URL endpoint
-     * @return String response body or null on failure
-     */
-    private String get(String urlStr) throws Exception {
-        URL url = new URL(urlStr);
-        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-        conn.setRequestMethod("GET");
-        conn.setRequestProperty("X-API-KEY", API_KEY);
-        conn.setConnectTimeout(3000);
-        conn.setReadTimeout(3000);
-
-        int code = conn.getResponseCode();
-        if (code >= 200 && code < 300) {
-            BufferedReader in = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
-            StringBuilder sb = new StringBuilder();
-            String line;
-            while ((line = in.readLine()) != null) {
-                sb.append(line);
-            }
-            in.close();
-            return sb.toString();
-        }
-        return null;
-    }
-
-    /**
-     * TO EXECUTE AN HTTP POST REQUEST WITH JSON BODY
-     * 
-     * @param urlStr Remote server URL endpoint
-     * @param jsonBody JSON string payload
-     * @return String response body or null on failure
-     */
-    private String postJson(String urlStr, String jsonBody) throws Exception {
-        URL url = new URL(urlStr);
-        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-        conn.setRequestMethod("POST");
-        conn.setRequestProperty("X-API-KEY", API_KEY);
-        conn.setConnectTimeout(3000);
-        conn.setReadTimeout(3000);
-        conn.setDoOutput(true);
-        conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-
-        byte[] bytes = jsonBody.getBytes(StandardCharsets.UTF_8);
-        try (OutputStream os = conn.getOutputStream()) {
-            os.write(bytes);
-            os.flush();
+        FirebaseFirestore db = getDb();
+        if (db == null) {
+            postComplete(onComplete);
+            return;
         }
 
-        int code = conn.getResponseCode();
-        if (code >= 200 && code < 300) {
-            BufferedReader in = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
-            StringBuilder sb = new StringBuilder();
-            String line;
-            while ((line = in.readLine()) != null) {
-                sb.append(line);
-            }
-            in.close();
-            return sb.toString();
-        }
-        return null;
+        db.collection(COL_ORDERS).get()
+                .addOnSuccessListener(ordersSnap -> {
+                    db.collection(COL_TABLE_SESSIONS).get()
+                            .addOnSuccessListener(sessSnap -> {
+                                db.collection(COL_SERVICE_REQUESTS).get()
+                                        .addOnSuccessListener(reqSnap -> {
+                                            WriteBatch batch = db.batch();
+                                            for (DocumentSnapshot d : ordersSnap.getDocuments()) batch.delete(d.getReference());
+                                            for (DocumentSnapshot d : sessSnap.getDocuments()) batch.delete(d.getReference());
+                                            for (DocumentSnapshot d : reqSnap.getDocuments()) batch.delete(d.getReference());
+                                            batch.commit().addOnCompleteListener(t -> postComplete(onComplete));
+                                        })
+                                        .addOnFailureListener(e -> postComplete(onComplete));
+                            })
+                            .addOnFailureListener(e -> postComplete(onComplete));
+                })
+                .addOnFailureListener(e -> postComplete(onComplete));
     }
 }

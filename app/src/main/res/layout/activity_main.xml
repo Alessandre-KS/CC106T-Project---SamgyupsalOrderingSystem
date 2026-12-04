@@ -13,42 +13,48 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:paddingHorizontal="20dp"
-        android:paddingVertical="24dp">
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="10dp">
 
-        <!-- Restaurant Branding Header -->
+        <!-- Compact Restaurant Branding Header -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center"
-            android:orientation="vertical"
-            android:layout_marginTop="8dp"
-            android:layout_marginBottom="24dp">
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:layout_marginTop="0dp"
+            android:layout_marginBottom="10dp">
 
             <ImageView
                 android:id="@+id/ivAppLogo"
-                android:layout_width="72dp"
-                android:layout_height="72dp"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:layout_marginEnd="10dp"
                 android:src="@drawable/app_logo"
                 android:contentDescription="@string/app_name" />
 
-            <TextView
-                android:layout_width="wrap_content"
+            <LinearLayout
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:text="Mukbang Samgyupsal"
-                android:textColor="@color/secondary"
-                android:textSize="22sp"
-                android:textStyle="bold"
-                android:letterSpacing="-0.01"
-                android:layout_marginTop="8dp" />
+                android:layout_weight="1"
+                android:orientation="vertical">
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Unlimited Korean BBQ Table Ordering"
-                android:textColor="@color/text_muted"
-                android:textSize="13sp"
-                android:layout_marginTop="2dp" />
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Mukbang Samgyupsal"
+                    android:textColor="@color/secondary"
+                    android:textSize="18sp"
+                    android:textStyle="bold"
+                    android:letterSpacing="-0.01" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Unlimited Korean BBQ Table Ordering"
+                    android:textColor="@color/text_muted"
+                    android:textSize="11sp" />
+            </LinearLayout>
         </LinearLayout>
 
         <!-- Segmented Mode Toggle (Customer vs Staff/Admin) -->
@@ -56,7 +62,7 @@
             android:id="@+id/toggleRoleGroup"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="20dp"
+            android:layout_marginBottom="10dp"
             app:singleSelection="true"
             app:selectionRequired="true">
 
@@ -64,11 +70,11 @@
                 android:id="@+id/btnTabCustomer"
                 style="?attr/materialButtonOutlinedStyle"
                 android:layout_width="0dp"
-                android:layout_height="44dp"
+                android:layout_height="38dp"
                 android:layout_weight="1"
                 android:text="@string/tab_customer"
                 android:textAllCaps="false"
-                android:textSize="13sp"
+                android:textSize="12sp"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 app:strokeColor="@color/divider_color" />
@@ -77,11 +83,11 @@
                 android:id="@+id/btnTabStaffAdmin"
                 style="?attr/materialButtonOutlinedStyle"
                 android:layout_width="0dp"
-                android:layout_height="44dp"
+                android:layout_height="38dp"
                 android:layout_weight="1"
                 android:text="@string/tab_staff_admin"
                 android:textAllCaps="false"
-                android:textSize="13sp"
+                android:textSize="12sp"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 app:strokeColor="@color/divider_color" />
@@ -92,8 +98,8 @@
             android:id="@+id/layoutCustomer"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="16dp"
-            app:cardCornerRadius="16dp"
+            android:layout_marginBottom="8dp"
+            app:cardCornerRadius="14dp"
             app:cardElevation="0dp"
             app:cardBackgroundColor="@color/surface_card"
             app:strokeColor="@color/divider_color"
@@ -103,34 +109,17 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:padding="20dp">
+                android:padding="14dp">
 
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/scan_qr_title"
-                    android:textColor="@color/text_main"
-                    android:textSize="16sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/scan_qr_desc"
-                    android:textColor="@color/text_muted"
-                    android:textSize="12sp"
-                    android:layout_marginTop="2dp"
-                    android:layout_marginBottom="16dp" />
-
-                <!-- QR Scanner Viewfinder / Launch Area (Eliminated redundant nested stroke) -->
+                <!-- Compact Horizontal QR Scanner Bar -->
                 <com.google.android.material.card.MaterialCardView
                     android:id="@+id/cardScannerLaunch"
                     android:layout_width="match_parent"
-                    android:layout_height="140dp"
+                    android:layout_height="wrap_content"
                     android:clickable="true"
                     android:focusable="true"
                     android:foreground="?android:attr/selectableItemBackground"
-                    app:cardCornerRadius="12dp"
+                    app:cardCornerRadius="10dp"
                     app:cardElevation="0dp"
                     app:cardBackgroundColor="@color/primary_container"
                     app:strokeColor="@color/primary_light"
@@ -138,30 +127,56 @@
 
                     <LinearLayout
                         android:layout_width="match_parent"
-                        android:layout_height="match_parent"
-                        android:gravity="center"
-                        android:orientation="vertical"
-                        android:padding="16dp">
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:padding="10dp">
 
                         <ImageView
-                            android:layout_width="44dp"
-                            android:layout_height="44dp"
+                            android:layout_width="32dp"
+                            android:layout_height="32dp"
+                            android:layout_marginEnd="10dp"
                             android:src="@drawable/ic_qr_code"
                             app:tint="@color/primary"
                             android:contentDescription="@string/scan_qr_title" />
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="@string/scan_qr_title"
+                                android:textColor="@color/text_main"
+                                android:textSize="13sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="Scan table QR to open menu"
+                                android:textColor="@color/text_muted"
+                                android:textSize="11sp"
+                                android:maxLines="1"
+                                android:ellipsize="end" />
+                        </LinearLayout>
 
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btnLaunchScanner"
                             style="?attr/materialButtonTonalStyle"
                             android:layout_width="wrap_content"
-                            android:layout_height="36dp"
-                            android:layout_marginTop="8dp"
-                            android:text="@string/btn_open_camera"
+                            android:layout_height="34dp"
+                            android:layout_marginStart="8dp"
+                            android:text="Scan QR"
                             android:textAllCaps="false"
-                            android:textSize="12sp"
+                            android:textSize="11sp"
                             android:textColor="@color/primary"
-                            app:cornerRadius="18dp"
-                            android:paddingHorizontal="16dp"
+                            app:cornerRadius="17dp"
+                            android:paddingHorizontal="12dp"
+                            android:minWidth="0dp"
                             android:insetTop="0dp"
                             android:insetBottom="0dp" />
                     </LinearLayout>
@@ -173,8 +188,8 @@
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:layout_marginTop="20dp"
-                    android:layout_marginBottom="14dp">
+                    android:layout_marginTop="10dp"
+                    android:layout_marginBottom="8dp">
 
                     <View
                         android:layout_width="0dp"
@@ -187,8 +202,8 @@
                         android:layout_height="wrap_content"
                         android:text="@string/or_enter_code"
                         android:textColor="@color/text_muted"
-                        android:textSize="12sp"
-                        android:paddingHorizontal="12dp" />
+                        android:textSize="11sp"
+                        android:paddingHorizontal="10dp" />
 
                     <View
                         android:layout_width="0dp"
@@ -197,65 +212,74 @@
                         android:background="@color/divider_color" />
                 </LinearLayout>
 
-                <!-- Manual Table Code Input -->
-                <com.google.android.material.textfield.TextInputLayout
-                    android:id="@+id/tilTableCode"
-                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                <!-- Side-by-Side Table Code & Guest Count Inputs -->
+                <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:hint="@string/hint_table_code"
-                    app:boxCornerRadiusBottomEnd="10dp"
-                    app:boxCornerRadiusBottomStart="10dp"
-                    app:boxCornerRadiusTopEnd="10dp"
-                    app:boxCornerRadiusTopStart="10dp"
-                    app:boxStrokeColor="@color/primary"
-                    app:startIconDrawable="@drawable/ic_restaurant"
-                    app:startIconTint="@color/text_muted">
+                    android:orientation="horizontal">
 
-                    <com.google.android.material.textfield.TextInputEditText
-                        android:id="@+id/etTableCode"
-                        android:layout_width="match_parent"
+                    <com.google.android.material.textfield.TextInputLayout
+                        android:id="@+id/tilTableCode"
+                        style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:inputType="textCapWords"
-                        android:maxLines="1"
-                        android:textColor="@color/text_main" />
-                </com.google.android.material.textfield.TextInputLayout>
+                        android:layout_weight="1.35"
+                        android:layout_marginEnd="8dp"
+                        android:hint="Table Code"
+                        app:boxCornerRadiusBottomEnd="10dp"
+                        app:boxCornerRadiusBottomStart="10dp"
+                        app:boxCornerRadiusTopEnd="10dp"
+                        app:boxCornerRadiusTopStart="10dp"
+                        app:boxStrokeColor="@color/primary"
+                        app:startIconDrawable="@drawable/ic_restaurant"
+                        app:startIconTint="@color/text_muted">
 
-                <!-- Number of People (Pax) Input -->
-                <com.google.android.material.textfield.TextInputLayout
-                    android:id="@+id/tilHeadCount"
-                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:hint="Number of Guests (Pax)"
-                    app:boxCornerRadiusBottomEnd="10dp"
-                    app:boxCornerRadiusBottomStart="10dp"
-                    app:boxCornerRadiusTopEnd="10dp"
-                    app:boxCornerRadiusTopStart="10dp"
-                    app:boxStrokeColor="@color/primary"
-                    app:startIconDrawable="@drawable/ic_person"
-                    app:startIconTint="@color/text_muted">
+                        <com.google.android.material.textfield.TextInputEditText
+                            android:id="@+id/etTableCode"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:inputType="textCapWords"
+                            android:maxLines="1"
+                            android:textSize="13sp"
+                            android:textColor="@color/text_main" />
+                    </com.google.android.material.textfield.TextInputLayout>
 
-                    <com.google.android.material.textfield.TextInputEditText
-                        android:id="@+id/etHeadCount"
-                        android:layout_width="match_parent"
+                    <com.google.android.material.textfield.TextInputLayout
+                        android:id="@+id/tilHeadCount"
+                        style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:inputType="number"
-                        android:text="2"
-                        android:maxLines="1"
-                        android:textColor="@color/text_main" />
-                </com.google.android.material.textfield.TextInputLayout>
+                        android:layout_weight="1"
+                        android:hint="Guests (Pax)"
+                        app:boxCornerRadiusBottomEnd="10dp"
+                        app:boxCornerRadiusBottomStart="10dp"
+                        app:boxCornerRadiusTopEnd="10dp"
+                        app:boxCornerRadiusTopStart="10dp"
+                        app:boxStrokeColor="@color/primary"
+                        app:startIconDrawable="@drawable/ic_person"
+                        app:startIconTint="@color/text_muted">
 
-                <!-- Quick Demo Table Chips -->
+                        <com.google.android.material.textfield.TextInputEditText
+                            android:id="@+id/etHeadCount"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:inputType="number"
+                            android:text="2"
+                            android:maxLines="1"
+                            android:textSize="13sp"
+                            android:textColor="@color/text_main" />
+                    </com.google.android.material.textfield.TextInputLayout>
+                </LinearLayout>
+
+                <!-- Quick Select Table Chips (3-Column Compact Row) -->
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="@string/quick_tables"
                     android:textColor="@color/text_muted"
-                    android:textSize="12sp"
-                    android:layout_marginTop="12dp"
-                    android:layout_marginBottom="6dp" />
+                    android:textSize="11sp"
+                    android:layout_marginTop="8dp"
+                    android:layout_marginBottom="4dp" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -265,42 +289,54 @@
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/chipTable1"
                         style="?attr/materialButtonOutlinedStyle"
-                        android:layout_width="wrap_content"
-                        android:layout_height="36dp"
-                        android:layout_marginEnd="8dp"
-                        android:text="Table 1"
-                        android:textSize="12sp"
-                        android:paddingHorizontal="14dp"
+                        android:layout_width="0dp"
+                        android:layout_height="44dp"
+                        android:layout_weight="1"
+                        android:layout_marginEnd="6dp"
+                        android:text="Table 1&#10;Indoor (Max 4)"
+                        android:textAllCaps="false"
+                        android:textSize="10.5sp"
+                        android:maxLines="2"
+                        android:gravity="center"
+                        android:paddingHorizontal="4dp"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
-                        app:cornerRadius="18dp"
+                        app:cornerRadius="12dp"
                         app:strokeColor="@color/divider_color" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/chipTable2"
                         style="?attr/materialButtonOutlinedStyle"
-                        android:layout_width="wrap_content"
-                        android:layout_height="36dp"
-                        android:layout_marginEnd="8dp"
-                        android:text="Table 2"
-                        android:textSize="12sp"
-                        android:paddingHorizontal="14dp"
+                        android:layout_width="0dp"
+                        android:layout_height="44dp"
+                        android:layout_weight="1"
+                        android:layout_marginEnd="6dp"
+                        android:text="Table 2&#10;Outdoor (Max 6)"
+                        android:textAllCaps="false"
+                        android:textSize="10.5sp"
+                        android:maxLines="2"
+                        android:gravity="center"
+                        android:paddingHorizontal="4dp"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
-                        app:cornerRadius="18dp"
+                        app:cornerRadius="12dp"
                         app:strokeColor="@color/divider_color" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/chipTable3"
                         style="?attr/materialButtonOutlinedStyle"
-                        android:layout_width="wrap_content"
-                        android:layout_height="36dp"
-                        android:text="Table 3"
-                        android:textSize="12sp"
-                        android:paddingHorizontal="14dp"
+                        android:layout_width="0dp"
+                        android:layout_height="44dp"
+                        android:layout_weight="1"
+                        android:text="Table 3&#10;VIP (Max 10)"
+                        android:textAllCaps="false"
+                        android:textSize="10.5sp"
+                        android:maxLines="2"
+                        android:gravity="center"
+                        android:paddingHorizontal="4dp"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
-                        app:cornerRadius="18dp"
+                        app:cornerRadius="12dp"
                         app:strokeColor="@color/divider_color" />
                 </LinearLayout>
 
@@ -308,11 +344,11 @@
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnProceedMenu"
                     android:layout_width="match_parent"
-                    android:layout_height="50dp"
-                    android:layout_marginTop="20dp"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="10dp"
                     android:text="@string/btn_enter_menu"
                     android:textAllCaps="false"
-                    android:textSize="15sp"
+                    android:textSize="14sp"
                     android:textStyle="bold"
                     android:backgroundTint="@color/primary"
                     android:textColor="@color/on_primary"
@@ -325,9 +361,9 @@
             android:id="@+id/layoutStaffAdmin"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="16dp"
+            android:layout_marginBottom="8dp"
             android:visibility="gone"
-            app:cardCornerRadius="16dp"
+            app:cardCornerRadius="14dp"
             app:cardElevation="0dp"
             app:cardBackgroundColor="@color/surface_card"
             app:strokeColor="@color/divider_color"
@@ -337,14 +373,14 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:padding="20dp">
+                android:padding="16dp">
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="@string/staff_admin_title"
                     android:textColor="@color/text_main"
-                    android:textSize="16sp"
+                    android:textSize="15sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -352,9 +388,9 @@
                     android:layout_height="wrap_content"
                     android:text="@string/staff_admin_desc"
                     android:textColor="@color/text_muted"
-                    android:textSize="12sp"
+                    android:textSize="11sp"
                     android:layout_marginTop="2dp"
-                    android:layout_marginBottom="18dp" />
+                    android:layout_marginBottom="12dp" />
 
                 <!-- ID Input Field -->
                 <com.google.android.material.textfield.TextInputLayout
@@ -386,7 +422,7 @@
                     style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
+                    android:layout_marginTop="10dp"
                     android:hint="@string/hint_passkey"
                     app:boxCornerRadiusBottomEnd="10dp"
                     app:boxCornerRadiusBottomStart="10dp"
@@ -410,11 +446,11 @@
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnLogin"
                     android:layout_width="match_parent"
-                    android:layout_height="50dp"
-                    android:layout_marginTop="20dp"
+                    android:layout_height="46dp"
+                    android:layout_marginTop="14dp"
                     android:text="@string/btn_login"
                     android:textAllCaps="false"
-                    android:textSize="15sp"
+                    android:textSize="14sp"
                     android:textStyle="bold"
                     android:backgroundTint="@color/secondary"
                     android:textColor="@color/on_primary"
@@ -430,9 +466,9 @@
             android:gravity="center"
             android:text="Samgyupsal Ordering System • v1.0.8"
             android:textColor="@color/text_muted"
-            android:textSize="12sp"
-            android:layout_marginTop="28dp"
-            android:layout_marginBottom="20dp" />
+            android:textSize="11sp"
+            android:layout_marginTop="8dp"
+            android:layout_marginBottom="4dp" />
 
     </LinearLayout>
 </ScrollView>

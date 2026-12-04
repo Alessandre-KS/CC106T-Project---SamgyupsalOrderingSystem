@@ -1,0 +1,247 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Note on Authentication Context:
+    // This in-restaurant kiosk and staff/admin Android app does not use
+    // Firebase Authentication (`request.auth` is null); role access is gated
+    // in-app via passkeys in `config/auth`. Consequently, rules enforce
+    // strict default-deny, exact collection allowlisting, strict schemas,
+    // type safety, bounds checks, and immutable field protection.
+    //
+    // Collection: orders
+    // Document ID: {orderId} (1..64 chars, must match data.orderId)
+    // Fields:
+    //   - orderId: string (required, immutable, 1..64 chars, == orderId)
+    //   - tableCode: string (required, 1..40 chars)
+    //   - headCount: int (required, 1..30)
+    //   - discountCount: int (required, 0..30, <= headCount)
+    //   - setMeal: string (required, 1..40 chars)
+    //   - items: list (required, 1..100 elements; first item string 1..200 chars)
+    //   - isAddon: bool (required)
+    //   - status: string (required, enum: PREPARING | READY_FOR_PICKUP | SERVED | CHECKED_OUT)
+    //   - createdAt: number (required, immutable, > 0)
+    //
+    // Collection: table_sessions
+    // Document ID: {tableKey} (1..64 chars)
+    // Fields:
+    //   - tableCode: string (required, 1..40 chars)
+    //   - timerStarted: bool (required)
+    //   - startTime: number (required, >= 0)
+    //   - expiryTime: number (required, >= 0)
+    //   - isCheckedOut: bool (required)
+    //   - isPaused: bool (required)
+    //   - pausedRemainingMs: number (required, >= 0)
+    //
+    // Collection: service_requests
+    // Document ID: {requestId} (1..64 chars, must match data.id)
+    // Fields:
+    //   - id: string (required, immutable, 1..64 chars, == requestId)
+    //   - tableCode: string (required, 1..40 chars)
+    //   - message: string (required, 0..255 chars)
+    //   - isCheckout: bool (required)
+    //   - totalBill: int (required, 0..1000000)
+    //   - createdAt: number (required, immutable, > 0)
+    //
+    // Collection: config
+    // Document ID: {docId} in ['pricing', 'auth', 'menu'] (deletes denied)
+    //   - config/pricing:
+    //       - setA: int (required, 1..100000)
+    //       - setB: int (required, 1..100000)
+    //       - setC: int (required, 1..100000)
+    //   - config/auth:
+    //       - staffPasskey: string (required, 1..50 chars)
+    //       - adminPasskey: string (required, 1..50 chars)
+    //   - config/menu:
+    //       - unavailableItems: list (required, <= 200 items)
+    //       - customItems: list (required, <= 200 items)
+    //       - customSets: list (required, <= 100 items)
+    //       - tableConfigs: list (required, <= 100 items)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Validate required fields exist on incoming document
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate incoming document contains no extra/undefined fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate string type and inclusive length bounds
+    function validStringLength(data, field, minLen, maxLen) {
+      return data[field] is string &&
+             data[field].size() >= minLen &&
+             data[field].size() <= maxLen;
+    }
+
+    // Validate a list type and maximum size bound
+    function isValidList(listVal, minSize, maxSize) {
+      return listVal is list &&
+             listVal.size() >= minSize &&
+             listVal.size() <= maxSize;
+    }
+
+    // Validate that immutable fields were not modified on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidOrder(data, docId) {
+      let allowedFields = [
+        'orderId', 'tableCode', 'headCount', 'discountCount',
+        'setMeal', 'items', 'isAddon', 'status', 'createdAt'
+      ];
+      let validStatuses = ['PREPARING', 'READY_FOR_PICKUP', 'SERVED', 'CHECKED_OUT'];
+      return hasOnlyAllowedFields(allowedFields) &&
+             hasRequiredFields(allowedFields) &&
+             validStringLength(data, 'orderId', 1, 64) &&
+             data.orderId == docId &&
+             validStringLength(data, 'tableCode', 1, 40) &&
+             data.headCount is int && data.headCount >= 1 && data.headCount <= 30 &&
+             data.discountCount is int && data.discountCount >= 0 && data.discountCount <= 30 &&
+             data.discountCount <= data.headCount &&
+             validStringLength(data, 'setMeal', 1, 40) &&
+             isValidList(data.items, 1, 100) &&
+             data.items[0] is string && data.items[0].size() >= 1 && data.items[0].size() <= 200 &&
+             data.isAddon is bool &&
+             data.status is string && data.status in validStatuses &&
+             data.createdAt is number && data.createdAt > 0;
+    }
+
+    function isValidOrderStatusTransition() {
+      let prev = resource.data.status;
+      let next = request.resource.data.status;
+      return next == prev ||
+             (prev == 'PREPARING' && next in ['READY_FOR_PICKUP', 'SERVED', 'CHECKED_OUT']) ||
+             (prev == 'READY_FOR_PICKUP' && next in ['SERVED', 'CHECKED_OUT']) ||
+             (prev == 'SERVED' && next == 'CHECKED_OUT');
+    }
+
+    function isValidTableSession(data, tableKey) {
+      let allowedFields = [
+        'tableCode', 'timerStarted', 'startTime', 'expiryTime',
+        'isCheckedOut', 'isPaused', 'pausedRemainingMs'
+      ];
+      return tableKey.size() >= 1 && tableKey.size() <= 64 &&
+             hasOnlyAllowedFields(allowedFields) &&
+             hasRequiredFields(allowedFields) &&
+             validStringLength(data, 'tableCode', 1, 40) &&
+             data.timerStarted is bool &&
+             data.startTime is number && data.startTime >= 0 &&
+             data.expiryTime is number && data.expiryTime >= 0 &&
+             data.isCheckedOut is bool &&
+             data.isPaused is bool &&
+             data.pausedRemainingMs is number && data.pausedRemainingMs >= 0;
+    }
+
+    function isValidServiceRequest(data, requestId) {
+      let allowedFields = [
+        'id', 'tableCode', 'message', 'isCheckout', 'totalBill', 'createdAt'
+      ];
+      return hasOnlyAllowedFields(allowedFields) &&
+             hasRequiredFields(allowedFields) &&
+             validStringLength(data, 'id', 1, 64) &&
+             data.id == requestId &&
+             validStringLength(data, 'tableCode', 1, 40) &&
+             validStringLength(data, 'message', 0, 255) &&
+             data.isCheckout is bool &&
+             data.totalBill is int && data.totalBill >= 0 && data.totalBill <= 1000000 &&
+             data.createdAt is number && data.createdAt > 0;
+    }
+
+    function isValidPricingConfig(data) {
+      let allowedFields = ['setA', 'setB', 'setC'];
+      return hasOnlyAllowedFields(allowedFields) &&
+             hasRequiredFields(allowedFields) &&
+             data.setA is int && data.setA > 0 && data.setA <= 100000 &&
+             data.setB is int && data.setB > 0 && data.setB <= 100000 &&
+             data.setC is int && data.setC > 0 && data.setC <= 100000;
+    }
+
+    function isValidAuthConfig(data) {
+      let allowedFields = ['staffPasskey', 'adminPasskey'];
+      return hasOnlyAllowedFields(allowedFields) &&
+             hasRequiredFields(allowedFields) &&
+             validStringLength(data, 'staffPasskey', 1, 50) &&
+             validStringLength(data, 'adminPasskey', 1, 50);
+    }
+
+    function isValidMenuConfig(data) {
+      let allowedFields = ['unavailableItems', 'customItems', 'customSets', 'tableConfigs'];
+      return hasOnlyAllowedFields(allowedFields) &&
+             hasRequiredFields(allowedFields) &&
+             isValidList(data.unavailableItems, 0, 200) &&
+             isValidList(data.customItems, 0, 200) &&
+             isValidList(data.customSets, 0, 100) &&
+             isValidList(data.tableConfigs, 0, 100);
+    }
+
+    function isValidConfigDoc(docId, data) {
+      return (docId == 'pricing' && isValidPricingConfig(data)) ||
+             (docId == 'auth' && isValidAuthConfig(data)) ||
+             (docId == 'menu' && isValidMenuConfig(data));
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Kitchen & Table Orders
+    match /orders/{orderId} {
+      allow read: if true;
+      allow create: if isValidOrder(request.resource.data, orderId);
+      allow update: if isValidOrder(request.resource.data, orderId) &&
+                       areImmutableFieldsUnchanged(['orderId', 'createdAt']) &&
+                       isValidOrderStatusTransition();
+      allow delete: if true;
+    }
+
+    // Active Table Dining Timer Sessions
+    match /table_sessions/{tableKey} {
+      allow read: if true;
+      allow create: if isValidTableSession(request.resource.data, tableKey);
+      allow update: if isValidTableSession(request.resource.data, tableKey);
+      allow delete: if true;
+    }
+
+    // Customer Service Bell & Checkout Requests
+    match /service_requests/{requestId} {
+      allow read: if true;
+      allow create: if isValidServiceRequest(request.resource.data, requestId);
+      allow update: if isValidServiceRequest(request.resource.data, requestId) &&
+                       areImmutableFieldsUnchanged(['id', 'createdAt']);
+      allow delete: if true;
+    }
+
+    // Central Restaurant Configuration (pricing, auth, menu)
+    match /config/{docId} {
+      allow read: if docId in ['pricing', 'auth', 'menu'];
+      allow create: if isValidConfigDoc(docId, request.resource.data);
+      allow update: if isValidConfigDoc(docId, request.resource.data);
+      allow delete: if false;
+    }
+
+    // ===============================================================
+    // Default Deny All Other Paths
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

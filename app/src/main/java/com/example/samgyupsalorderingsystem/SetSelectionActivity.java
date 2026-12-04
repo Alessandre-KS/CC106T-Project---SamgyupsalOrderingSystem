@@ -42,6 +42,7 @@ public class SetSelectionActivity extends AppCompatActivity {
     public static final String EXTRA_CURRENT_SET = "EXTRA_CURRENT_SET";   // CURRENT SET MEAL EXTRA
     public static final String EXTRA_HAS_ORDERED = "EXTRA_HAS_ORDERED";   // FLAG INDICATING PREVIOUS ORDER
     public static final String EXTRA_HEAD_COUNT = "EXTRA_HEAD_COUNT";     // NUMBER OF GUESTS EXTRA
+    public static final String EXTRA_DISCOUNT_COUNT = "EXTRA_DISCOUNT_COUNT"; // PWD/SENIOR GUEST COUNT EXTRA
 
     // ==============================================================================
     // UI VIEW REFERENCES AND STATE ATTRIBUTES
@@ -72,16 +73,25 @@ public class SetSelectionActivity extends AppCompatActivity {
     // TABLE AND HEADCOUNT CONTROLS
     private TextView tvSetTableCode;            // TABLE TITLE LABEL
     private TextView tvPaxCount;                // HEADCOUNT DISPLAY TEXT
+    private TextView tvPaxLimitInfo;            // MAX TABLE CAPACITY HELPER LABEL
     private MaterialButton btnMinusPax;         // DECREMENT GUEST HEADCOUNT BUTTON
     private MaterialButton btnPlusPax;          // INCREMENT GUEST HEADCOUNT BUTTON
     private TextView tvLockedPax;               // LOCKED HEADCOUNT BADGE
+    private TextView tvDiscountCount;           // PWD/SENIOR COUNT DISPLAY
+    private MaterialButton btnMinusDiscount;    // DECREMENT PWD/SENIOR BUTTON
+    private MaterialButton btnPlusDiscount;     // INCREMENT PWD/SENIOR BUTTON
+    private android.widget.LinearLayout containerCustomSets; // DYNAMIC OWNER PACKAGES CONTAINER
+    private final java.util.Map<String, MaterialCardView> customSetCards = new java.util.LinkedHashMap<>();
+    private final java.util.Map<String, RadioButton> customSetRadios = new java.util.LinkedHashMap<>();
 
     // STATE VARIABLES
-    private SetMeal selectedSet = SetMeal.SET_A; // CURRENTLY HIGHLIGHTED PACKAGE
-    private SetMeal currentSet = null;           // PREVIOUSLY CHOSEN PACKAGE IF UPGRADING
+    private String selectedSetCode = "SET_A";   // CURRENTLY HIGHLIGHTED PACKAGE CODE
+    private String currentSetCode = null;       // PREVIOUSLY CHOSEN PACKAGE IF UPGRADING
     private boolean hasOrdered = false;          // TRUE IF KITCHEN ORDER ALREADY EXISTS
     private String tableCode;                    // ASSIGNED TABLE CODE (e.g. "Table 1")
     private int headCount = 2;                   // NUMBER OF DINERS (DEFAULT 2)
+    private int pwdSeniorCount = 0;              // PWD / SENIOR CITIZEN GUEST COUNT
+    private int maxGuestsForTable = 10;          // PER-TABLE MAX PAX LIMIT
 
     // ==============================================================================
     // ACTIVITY LIFECYCLE METHODS
@@ -91,16 +101,23 @@ public class SetSelectionActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         
-        // SYNC LIVE PRICING FROM SERVER TO UPDATE CARD LABELS
+        // SYNC LIVE PRICING AND CUSTOM MENU PACKAGES FROM SERVER
         BackendSyncManager.getInstance().syncPricing(() -> {
-            updateSetCardPrices();
-            updatePaxDisplay();
+            BackendSyncManager.getInstance().syncMenuConfig(() -> {
+                maxGuestsForTable = RestaurantConfigManager.getInstance().getMaxGuestsForTable(tableCode);
+                if (headCount > maxGuestsForTable) headCount = maxGuestsForTable;
+                if (pwdSeniorCount > headCount) pwdSeniorCount = headCount;
+                renderCustomSetPackages();
+                updateSetCardPrices();
+                updatePaxDisplay();
+            });
         });
     }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        RestaurantConfigManager.getInstance().init(getApplicationContext());
         
         // ENABLE MODERN EDGE-TO-EDGE DISPLAY
         EdgeToEdge.enable(this);
@@ -164,14 +181,18 @@ public class SetSelectionActivity extends AppCompatActivity {
         if (tableCode == null || tableCode.trim().isEmpty()) {
             tableCode = "Table 1";
         }
+        maxGuestsForTable = RestaurantConfigManager.getInstance().getMaxGuestsForTable(tableCode);
 
         headCount = getIntent().getIntExtra(EXTRA_HEAD_COUNT, 2);
         if (headCount < 1) headCount = 1;
+        if (headCount > maxGuestsForTable) headCount = maxGuestsForTable;
+
+        pwdSeniorCount = Math.max(0, Math.min(headCount, getIntent().getIntExtra(EXTRA_DISCOUNT_COUNT, 0)));
 
         String currentSetStr = getIntent().getStringExtra(EXTRA_CURRENT_SET);
         if (currentSetStr != null && !currentSetStr.trim().isEmpty()) {
-            currentSet = SetMeal.fromString(currentSetStr);
-            selectedSet = currentSet;
+            currentSetCode = currentSetStr.trim();
+            selectedSetCode = currentSetCode;
         }
 
         hasOrdered = getIntent().getBooleanExtra(EXTRA_HAS_ORDERED, false);
@@ -187,9 +208,14 @@ public class SetSelectionActivity extends AppCompatActivity {
 
         // HEADCOUNT VIEW CONTROLS
         tvPaxCount = findViewById(R.id.tvPaxCount);
+        tvPaxLimitInfo = findViewById(R.id.tvPaxLimitInfo);
         btnMinusPax = findViewById(R.id.btnMinusPax);
         btnPlusPax = findViewById(R.id.btnPlusPax);
         tvLockedPax = findViewById(R.id.tvLockedPax);
+        tvDiscountCount = findViewById(R.id.tvDiscountCount);
+        btnMinusDiscount = findViewById(R.id.btnMinusDiscount);
+        btnPlusDiscount = findViewById(R.id.btnPlusDiscount);
+        containerCustomSets = findViewById(R.id.containerCustomSets);
 
         // PACKAGE CARDS
         cardSetA = findViewById(R.id.cardSetA);
@@ -215,50 +241,86 @@ public class SetSelectionActivity extends AppCompatActivity {
         tvSelectedSetDesc = findViewById(R.id.tvSelectedSetDesc);
 
         // REFRESH INITIAL PRICES AND SUMMARY
+        renderCustomSetPackages();
         updateSetCardPrices();
         updatePaxDisplay();
     }
 
     // ==============================================================================
-    // HEADCOUNT (PAX) ADJUSTMENT LOGIC
+    // HEADCOUNT (PAX) & PWD/SENIOR DISCOUNT ADJUSTMENT LOGIC
     // ==============================================================================
 
-    // TO CONFIGURE HEADCOUNT STEPPER BUTTONS (+ AND -)
+    // TO CONFIGURE HEADCOUNT AND PWD/SENIOR STEPPER BUTTONS (+ AND -)
     private void setupPaxControls() {
         // DECREMENT GUEST COUNT (MINIMUM 1 GUEST)
         btnMinusPax.setOnClickListener(v -> {
             if (headCount > 1) {
                 headCount--;
+                if (pwdSeniorCount > headCount) pwdSeniorCount = headCount;
                 updatePaxDisplay();
             }
         });
 
-        // INCREMENT GUEST COUNT (MAXIMUM 30 GUESTS)
+        // INCREMENT GUEST COUNT (ENFORCE PER-TABLE CAPACITY LIMIT)
         btnPlusPax.setOnClickListener(v -> {
-            if (headCount < 30) {
+            if (headCount < maxGuestsForTable) {
                 headCount++;
                 updatePaxDisplay();
+            } else {
+                String displayName = RestaurantConfigManager.getInstance().getTableDisplayName(tableCode);
+                Toast.makeText(this, "Table capacity reached: Max " + maxGuestsForTable + " guests for " + displayName, Toast.LENGTH_SHORT).show();
             }
         });
+
+        // PWD / SENIOR CITIZEN (20% DISCOUNT) STEPPERS
+        if (btnMinusDiscount != null) {
+            btnMinusDiscount.setOnClickListener(v -> {
+                if (pwdSeniorCount > 0) {
+                    pwdSeniorCount--;
+                    updatePaxDisplay();
+                }
+            });
+        }
+        if (btnPlusDiscount != null) {
+            btnPlusDiscount.setOnClickListener(v -> {
+                if (pwdSeniorCount < headCount) {
+                    pwdSeniorCount++;
+                    updatePaxDisplay();
+                } else {
+                    Toast.makeText(this, "PWD/Senior count cannot exceed total guests (" + headCount + ")", Toast.LENGTH_SHORT).show();
+                }
+            });
+        }
 
         // LOCK HEADCOUNT IF DINING SESSION HAS ALREADY STARTED
         if (hasOrdered) {
             btnMinusPax.setEnabled(false);
             btnPlusPax.setEnabled(false);
+            if (btnMinusDiscount != null) btnMinusDiscount.setEnabled(false);
+            if (btnPlusDiscount != null) btnPlusDiscount.setEnabled(false);
             tvLockedPax.setVisibility(View.VISIBLE);
         }
     }
 
-    // TO UPDATE DISPLAY LABELS FOR GUEST HEADCOUNT
+    // TO UPDATE DISPLAY LABELS FOR GUEST HEADCOUNT AND TABLE LIMIT
     private void updatePaxDisplay() {
+        String displayName = RestaurantConfigManager.getInstance().getTableDisplayName(tableCode);
         if (tvPaxCount != null) {
             tvPaxCount.setText(headCount + (headCount == 1 ? " Guest" : " Guests"));
         }
-        if (tvSetTableCode != null) {
-            tvSetTableCode.setText(tableCode + " • " + headCount + (headCount == 1 ? " Guest" : " Guests"));
+        if (tvPaxLimitInfo != null) {
+            tvPaxLimitInfo.setText("Max " + maxGuestsForTable + " guests for " + displayName);
         }
-        if (selectedSet != null) {
-            selectSet(selectedSet);
+        if (tvDiscountCount != null) {
+            tvDiscountCount.setText(pwdSeniorCount + (pwdSeniorCount == 1 ? " Guest" : " Guests"));
+        }
+        if (tvSetTableCode != null) {
+            String base = displayName + " • " + headCount + (headCount == 1 ? " Guest" : " Guests");
+            if (pwdSeniorCount > 0) base += " (" + pwdSeniorCount + " PWD/Senior)";
+            tvSetTableCode.setText(base);
+        }
+        if (selectedSetCode != null) {
+            selectSetCode(selectedSetCode);
         }
     }
 
@@ -268,18 +330,117 @@ public class SetSelectionActivity extends AppCompatActivity {
 
     // TO CONFIGURE DOWNGRADE RESTRICTION VISUALS IF CUSTOMER HAS PREVIOUS ORDER
     private void configureDowngradeRestrictions() {
-        if (!hasOrdered || currentSet == null) {
+        if (!hasOrdered || currentSetCode == null) {
             return;
         }
 
-        if (SetMeal.SET_A.isDowngradeFrom(currentSet)) {
+        RestaurantConfigManager cfg = RestaurantConfigManager.getInstance();
+        if (cfg.isSetDowngrade("SET_A", currentSetCode)) {
             tvLockedA.setVisibility(View.VISIBLE);
             cardSetA.setAlpha(0.6f);
         }
 
-        if (SetMeal.SET_B.isDowngradeFrom(currentSet)) {
+        if (cfg.isSetDowngrade("SET_B", currentSetCode)) {
             tvLockedB.setVisibility(View.VISIBLE);
             cardSetB.setAlpha(0.6f);
+        }
+    }
+
+    // TO RENDER CUSTOM PACKAGES ADDED BY ADMIN/OWNER
+    private void renderCustomSetPackages() {
+        if (containerCustomSets == null) return;
+        containerCustomSets.removeAllViews();
+        customSetCards.clear();
+        customSetRadios.clear();
+
+        RestaurantConfigManager cfg = RestaurantConfigManager.getInstance();
+        float density = getResources().getDisplayMetrics().density;
+
+        for (RestaurantConfigManager.CustomSetPackage pkg : cfg.getCustomSets()) {
+            MaterialCardView card = new MaterialCardView(this);
+            android.widget.LinearLayout.LayoutParams params = new android.widget.LinearLayout.LayoutParams(
+                    android.widget.LinearLayout.LayoutParams.MATCH_PARENT, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
+            params.setMargins(0, 0, 0, (int) (12 * density));
+            card.setLayoutParams(params);
+            card.setRadius(12 * density);
+            card.setCardElevation(0);
+            card.setCardBackgroundColor(getColor(R.color.surface_card));
+            card.setStrokeColor(getColor(R.color.divider_color));
+            card.setStrokeWidth(1);
+            card.setClickable(true);
+            card.setFocusable(true);
+
+            android.widget.LinearLayout inner = new android.widget.LinearLayout(this);
+            inner.setOrientation(android.widget.LinearLayout.VERTICAL);
+            int pad = (int) (16 * density);
+            inner.setPadding(pad, pad, pad, pad);
+
+            android.widget.LinearLayout row = new android.widget.LinearLayout(this);
+            row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+
+            RadioButton rb = new RadioButton(this);
+            rb.setClickable(false);
+            rb.setText("");
+            rb.setButtonTintList(android.content.res.ColorStateList.valueOf(getColor(R.color.primary)));
+            row.addView(rb);
+
+            android.widget.LinearLayout textCol = new android.widget.LinearLayout(this);
+            textCol.setOrientation(android.widget.LinearLayout.VERTICAL);
+            android.widget.LinearLayout.LayoutParams colParams = new android.widget.LinearLayout.LayoutParams(
+                    0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            colParams.setMarginStart((int) (4 * density));
+            textCol.setLayoutParams(colParams);
+
+            TextView tvTitle = new TextView(this);
+            tvTitle.setText(pkg.code + " • ₱" + pkg.pricePerPax + " / guest");
+            tvTitle.setTextColor(getColor(R.color.text_main));
+            tvTitle.setTextSize(16);
+            tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
+            textCol.addView(tvTitle);
+
+            TextView tvSub = new TextView(this);
+            tvSub.setText(pkg.title);
+            tvSub.setTextColor(getColor(R.color.text_muted));
+            tvSub.setTextSize(12);
+            textCol.addView(tvSub);
+
+            row.addView(textCol);
+            inner.addView(row);
+
+            if (!pkg.description.isEmpty()) {
+                View div = new View(this);
+                android.widget.LinearLayout.LayoutParams divP = new android.widget.LinearLayout.LayoutParams(
+                        android.widget.LinearLayout.LayoutParams.MATCH_PARENT, (int) density);
+                divP.setMargins(0, (int) (10 * density), 0, (int) (10 * density));
+                div.setLayoutParams(divP);
+                div.setBackgroundColor(getColor(R.color.divider_color));
+                inner.addView(div);
+
+                TextView tvDesc = new TextView(this);
+                tvDesc.setText(pkg.description);
+                tvDesc.setTextColor(getColor(R.color.text_secondary));
+                tvDesc.setTextSize(12);
+                inner.addView(tvDesc);
+            }
+
+            boolean isDowngrade = hasOrdered && cfg.isSetDowngrade(pkg.code, currentSetCode);
+            if (isDowngrade) {
+                card.setAlpha(0.6f);
+            }
+
+            card.addView(inner);
+            card.setOnClickListener(v -> {
+                if (hasOrdered && cfg.isSetDowngrade(pkg.code, currentSetCode)) {
+                    Toast.makeText(this, "Cannot downgrade to a lower set meal once an order has been placed.", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                selectSetCode(pkg.code);
+            });
+
+            customSetCards.put(pkg.code, card);
+            customSetRadios.put(pkg.code, rb);
+            containerCustomSets.addView(card);
         }
     }
 
@@ -287,27 +448,33 @@ public class SetSelectionActivity extends AppCompatActivity {
     private void setupPackageSelectionListeners() {
         // CARD A CLICK LISTENER
         cardSetA.setOnClickListener(v -> {
-            if (hasOrdered && currentSet != null && SetMeal.SET_A.isDowngradeFrom(currentSet)) {
+            if (hasOrdered && RestaurantConfigManager.getInstance().isSetDowngrade("SET_A", currentSetCode)) {
                 Toast.makeText(this, "Cannot downgrade to a lower set meal once an order has been placed.", Toast.LENGTH_LONG).show();
                 return;
             }
-            selectSet(SetMeal.SET_A);
+            selectSetCode("SET_A");
         });
 
         // CARD B CLICK LISTENER
         cardSetB.setOnClickListener(v -> {
-            if (hasOrdered && currentSet != null && SetMeal.SET_B.isDowngradeFrom(currentSet)) {
+            if (hasOrdered && RestaurantConfigManager.getInstance().isSetDowngrade("SET_B", currentSetCode)) {
                 Toast.makeText(this, "Cannot downgrade to a lower set meal once an order has been placed.", Toast.LENGTH_LONG).show();
                 return;
             }
-            selectSet(SetMeal.SET_B);
+            selectSetCode("SET_B");
         });
 
-        // CARD C CLICK LISTENER (HIGHEST TIER - NEVER A DOWNGRADE)
-        cardSetC.setOnClickListener(v -> selectSet(SetMeal.SET_C));
+        // CARD C CLICK LISTENER
+        cardSetC.setOnClickListener(v -> {
+            if (hasOrdered && RestaurantConfigManager.getInstance().isSetDowngrade("SET_C", currentSetCode)) {
+                Toast.makeText(this, "Cannot downgrade to a lower set meal once an order has been placed.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            selectSetCode("SET_C");
+        });
 
         // INITIALIZE DEFAULT SELECTION
-        selectSet(selectedSet);
+        selectSetCode(selectedSetCode);
 
         // CONFIRM BUTTON LISTENER
         MaterialButton btnConfirmSet = findViewById(R.id.btnConfirmSet);
@@ -320,7 +487,8 @@ public class SetSelectionActivity extends AppCompatActivity {
             Intent intent = new Intent(this, MenuActivity.class);
             intent.putExtra(MenuActivity.EXTRA_TABLE_CODE, tableCode);
             intent.putExtra(MenuActivity.EXTRA_HEAD_COUNT, headCount);
-            intent.putExtra(MenuActivity.EXTRA_SET_MEAL, selectedSet.name());
+            intent.putExtra(MenuActivity.EXTRA_DISCOUNT_COUNT, pwdSeniorCount);
+            intent.putExtra(MenuActivity.EXTRA_SET_MEAL, selectedSetCode);
             intent.putExtra(MenuActivity.EXTRA_HAS_ORDERED, alreadyOrdered);
             startActivity(intent);
             finish();
@@ -329,42 +497,56 @@ public class SetSelectionActivity extends AppCompatActivity {
 
     /**
      * TO SELECT A PACKAGE MEAL AND UPDATE VISUAL HIGHLIGHTS AND CALCULATED PRICE
-     * 
-     * @param set The chosen SetMeal tier
      */
-    private void selectSet(SetMeal set) {
-        selectedSet = set;
-        if (set == null || rbSetA == null || cardSetA == null) return;
+    private void selectSetCode(String setCode) {
+        if (setCode == null || rbSetA == null || cardSetA == null) return;
+        selectedSetCode = setCode;
+        RestaurantConfigManager cfg = RestaurantConfigManager.getInstance();
 
-        // UPDATE RADIO BUTTON STATES
-        rbSetA.setChecked(set == SetMeal.SET_A);
-        rbSetB.setChecked(set == SetMeal.SET_B);
-        rbSetC.setChecked(set == SetMeal.SET_C);
+        boolean isA = "SET_A".equalsIgnoreCase(setCode) || "SET MEAL A".equalsIgnoreCase(setCode);
+        boolean isB = "SET_B".equalsIgnoreCase(setCode) || "SET MEAL B".equalsIgnoreCase(setCode);
+        boolean isC = "SET_C".equalsIgnoreCase(setCode) || "SET MEAL C".equalsIgnoreCase(setCode);
 
-        // APPLY CARD BORDER STROKES TO HIGHLIGHT SELECTION
+        rbSetA.setChecked(isA);
+        rbSetB.setChecked(isB);
+        rbSetC.setChecked(isC);
+
         int activeStrokeColor = getColor(R.color.primary);
         int inactiveStrokeColor = getColor(R.color.divider_color);
 
-        cardSetA.setStrokeColor(set == SetMeal.SET_A ? activeStrokeColor : inactiveStrokeColor);
-        cardSetA.setStrokeWidth(set == SetMeal.SET_A ? 4 : 1);
+        cardSetA.setStrokeColor(isA ? activeStrokeColor : inactiveStrokeColor);
+        cardSetA.setStrokeWidth(isA ? 4 : 1);
 
-        cardSetB.setStrokeColor(set == SetMeal.SET_B ? activeStrokeColor : inactiveStrokeColor);
-        cardSetB.setStrokeWidth(set == SetMeal.SET_B ? 4 : 1);
+        cardSetB.setStrokeColor(isB ? activeStrokeColor : inactiveStrokeColor);
+        cardSetB.setStrokeWidth(isB ? 4 : 1);
 
-        cardSetC.setStrokeColor(set == SetMeal.SET_C ? activeStrokeColor : inactiveStrokeColor);
-        cardSetC.setStrokeWidth(set == SetMeal.SET_C ? 4 : 1);
+        cardSetC.setStrokeColor(isC ? activeStrokeColor : inactiveStrokeColor);
+        cardSetC.setStrokeWidth(isC ? 4 : 1);
 
-        // CALCULATE TOTAL ESTIMATED PRICE FOR PARTY
-        // Formula: Total Bill = Price Per Guest * Number of Guests (Headcount)
-        int pricePerPax = set.getPricePerPax();
-        int total = pricePerPax * headCount;
+        for (java.util.Map.Entry<String, MaterialCardView> entry : customSetCards.entrySet()) {
+            boolean match = entry.getKey().equalsIgnoreCase(setCode);
+            entry.getValue().setStrokeColor(match ? activeStrokeColor : inactiveStrokeColor);
+            entry.getValue().setStrokeWidth(match ? 4 : 1);
+            RadioButton customRb = customSetRadios.get(entry.getKey());
+            if (customRb != null) customRb.setChecked(match);
+        }
 
-        // DISPLAY SUMMARY LABELS (e.g. Set Meal A • ₱499 × 2 Pax = ₱998)
+        // CALCULATE TOTAL WITH OPTIONAL PWD/SENIOR 20% DISCOUNT
+        int pricePerPax = cfg.getSetPricePerPax(setCode);
+        int discount = RestaurantConfigManager.calculatePwdSeniorDiscount(headCount, pwdSeniorCount, pricePerPax);
+        int total = RestaurantConfigManager.calculateFinalBill(headCount, pwdSeniorCount, pricePerPax, 0);
+
         if (tvSelectedSetLabel != null) {
-            tvSelectedSetLabel.setText("Selected: " + set.getCode() + " (₱" + pricePerPax + " / pax)");
+            tvSelectedSetLabel.setText("Selected: " + cfg.getSetDisplayCode(setCode) + " (₱" + pricePerPax + " / pax)");
         }
         if (tvSelectedSetDesc != null) {
-            tvSelectedSetDesc.setText(set.getTitle() + " • ₱" + pricePerPax + " × " + headCount + " Pax = ₱" + String.format(java.util.Locale.US, "%,d", total));
+            StringBuilder desc = new StringBuilder();
+            desc.append(cfg.getSetTitle(setCode)).append(" • ₱").append(pricePerPax).append(" × ").append(headCount).append(" Pax");
+            if (discount > 0) {
+                desc.append(" (-₱").append(String.format(java.util.Locale.US, "%,d", discount)).append(" PWD/Sr)");
+            }
+            desc.append(" = ₱").append(String.format(java.util.Locale.US, "%,d", total));
+            tvSelectedSetDesc.setText(desc.toString());
         }
     }
 
@@ -391,7 +573,8 @@ public class SetSelectionActivity extends AppCompatActivity {
                     Intent intent = new Intent(SetSelectionActivity.this, MenuActivity.class);
                     intent.putExtra(MenuActivity.EXTRA_TABLE_CODE, tableCode);
                     intent.putExtra(MenuActivity.EXTRA_HEAD_COUNT, headCount);
-                    intent.putExtra(MenuActivity.EXTRA_SET_MEAL, (currentSet != null ? currentSet : selectedSet).name());
+                    intent.putExtra(MenuActivity.EXTRA_DISCOUNT_COUNT, pwdSeniorCount);
+                    intent.putExtra(MenuActivity.EXTRA_SET_MEAL, (currentSetCode != null ? currentSetCode : selectedSetCode));
                     intent.putExtra(MenuActivity.EXTRA_HAS_ORDERED, true);
                     startActivity(intent);
                     finish();
@@ -409,7 +592,8 @@ public class SetSelectionActivity extends AppCompatActivity {
             Intent intent = new Intent(this, MenuActivity.class);
             intent.putExtra(MenuActivity.EXTRA_TABLE_CODE, tableCode);
             intent.putExtra(MenuActivity.EXTRA_HEAD_COUNT, headCount);
-            intent.putExtra(MenuActivity.EXTRA_SET_MEAL, (currentSet != null ? currentSet : selectedSet).name());
+            intent.putExtra(MenuActivity.EXTRA_DISCOUNT_COUNT, pwdSeniorCount);
+            intent.putExtra(MenuActivity.EXTRA_SET_MEAL, (currentSetCode != null ? currentSetCode : selectedSetCode));
             intent.putExtra(MenuActivity.EXTRA_HAS_ORDERED, true);
             startActivity(intent);
             finish();

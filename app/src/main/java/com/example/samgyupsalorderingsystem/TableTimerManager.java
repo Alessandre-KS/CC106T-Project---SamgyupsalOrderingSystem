@@ -28,6 +28,7 @@ public class TableTimerManager {
 
     // MAPS STORAGE BY TABLE CODE KEY (e.g. "TABLE 1")
     private final Map<String, Long> tableExpiryTimes = new ConcurrentHashMap<>();
+    private final Map<String, Long> pausedRemainingMillis = new ConcurrentHashMap<>();
     private final Map<String, Long> pendingExtensionMillis = new ConcurrentHashMap<>();
     private final Map<String, Integer> tableExtensionFees = new ConcurrentHashMap<>();
     private final Set<String> checkedOutTables = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
@@ -83,6 +84,7 @@ public class TableTimerManager {
         }
         if (!tableExpiryTimes.containsKey(key)) {
             checkedOutTables.remove(key);
+            pausedRemainingMillis.remove(key);
             long pendingExtra = getPendingMillis(key);
             tableExpiryTimes.put(key, System.currentTimeMillis() + ONE_HOUR_MILLIS + pendingExtra);
             pendingExtensionMillis.remove(key);
@@ -93,13 +95,58 @@ public class TableTimerManager {
 
     // TO SYNCHRONIZE TIMER EXPIRY FROM CENTRAL BACKEND DATABASE
     public synchronized void syncTimer(String tableCode, long remainingMillis) {
+        syncTimer(tableCode, remainingMillis, false);
+    }
+
+    // TO SYNCHRONIZE TIMER EXPIRY AND PAUSE STATE FROM CENTRAL BACKEND DATABASE
+    public synchronized void syncTimer(String tableCode, long remainingMillis, boolean isPaused) {
         String key = normalizeKey(tableCode);
         if (key.isEmpty()) {
             return;
         }
         checkedOutTables.remove(key);
-        tableExpiryTimes.put(key, System.currentTimeMillis() + remainingMillis);
+        long safeRemaining = Math.max(0L, remainingMillis);
+        tableExpiryTimes.put(key, System.currentTimeMillis() + safeRemaining);
+        if (isPaused) {
+            pausedRemainingMillis.put(key, safeRemaining);
+        } else {
+            pausedRemainingMillis.remove(key);
+        }
         pendingExtensionMillis.remove(key);
+    }
+
+    // TO PAUSE A RUNNING TABLE TIMER (e.g. IN CASE OF ACCIDENT OR EMERGENCY)
+    public synchronized boolean pauseTimer(String tableCode) {
+        String key = normalizeKey(tableCode);
+        if (key.isEmpty() || checkedOutTables.contains(key) || !tableExpiryTimes.containsKey(key)) {
+            return false;
+        }
+        if (pausedRemainingMillis.containsKey(key)) {
+            return false;
+        }
+        long remaining = getRemainingMillis(tableCode);
+        pausedRemainingMillis.put(key, remaining);
+        return true;
+    }
+
+    // TO RESUME A PAUSED TABLE TIMER WITH ITS PRESERVED REMAINING TIME
+    public synchronized boolean resumeTimer(String tableCode) {
+        String key = normalizeKey(tableCode);
+        if (key.isEmpty()) {
+            return false;
+        }
+        Long remaining = pausedRemainingMillis.remove(key);
+        if (remaining == null) {
+            return false;
+        }
+        tableExpiryTimes.put(key, System.currentTimeMillis() + Math.max(0L, remaining));
+        return true;
+    }
+
+    // TO CHECK IF TIMER IS CURRENTLY PAUSED FOR A TABLE
+    public boolean isTimerPaused(String tableCode) {
+        String key = normalizeKey(tableCode);
+        return !key.isEmpty() && pausedRemainingMillis.containsKey(key);
     }
 
     // TO CHECK IF TIMER HAS BEEN STARTED FOR A TABLE
@@ -127,6 +174,10 @@ public class TableTimerManager {
         if (!tableExpiryTimes.containsKey(key)) {
             long currentPending = getPendingMillis(key);
             pendingExtensionMillis.put(key, currentPending + additionalMillis);
+        } else if (pausedRemainingMillis.containsKey(key)) {
+            Long pausedLeft = pausedRemainingMillis.get(key);
+            long basePaused = pausedLeft != null ? pausedLeft : 0L;
+            pausedRemainingMillis.put(key, basePaused + additionalMillis);
         } else {
             long now = System.currentTimeMillis();
             Long exp = tableExpiryTimes.get(key);
@@ -162,6 +213,10 @@ public class TableTimerManager {
     // TO CALCULATE REMAINING MILLISECONDS LEFT IN DINING SESSION
     public long getRemainingMillis(String tableCode) {
         String key = normalizeKey(tableCode);
+        if (pausedRemainingMillis.containsKey(key)) {
+            Long pausedLeft = pausedRemainingMillis.get(key);
+            return pausedLeft != null ? Math.max(0L, pausedLeft) : 0L;
+        }
         if (!tableExpiryTimes.containsKey(key)) {
             long pendingExtra = getPendingMillis(key);
             return ONE_HOUR_MILLIS + pendingExtra;
@@ -175,7 +230,7 @@ public class TableTimerManager {
 
     // TO CHECK IF TABLE HAS EXCEEDED ITS DINING TIME LIMIT
     public boolean isExpired(String tableCode) {
-        return isTimerStarted(tableCode) && getRemainingMillis(tableCode) <= 0;
+        return !isTimerPaused(tableCode) && isTimerStarted(tableCode) && getRemainingMillis(tableCode) <= 0;
     }
 
     // TO FORMAT REMAINING TIME INTO DIGITAL CLOCK (MM:SS)
@@ -196,6 +251,7 @@ public class TableTimerManager {
         String key = normalizeKey(tableCode);
         if (!key.isEmpty()) {
             tableExpiryTimes.remove(key);
+            pausedRemainingMillis.remove(key);
             pendingExtensionMillis.remove(key);
             tableExtensionFees.remove(key);
             checkedOutTables.add(key);
@@ -213,6 +269,7 @@ public class TableTimerManager {
         String key = normalizeKey(tableCode);
         if (!key.isEmpty()) {
             tableExpiryTimes.remove(key);
+            pausedRemainingMillis.remove(key);
             pendingExtensionMillis.remove(key);
             tableExtensionFees.remove(key);
             checkedOutTables.remove(key);
@@ -222,6 +279,7 @@ public class TableTimerManager {
     // TO RESET ALL TABLES (END OF DAY CLEANUP)
     public synchronized void resetAll() {
         tableExpiryTimes.clear();
+        pausedRemainingMillis.clear();
         pendingExtensionMillis.clear();
         tableExtensionFees.clear();
         checkedOutTables.clear();

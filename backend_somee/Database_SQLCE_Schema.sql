@@ -15,7 +15,8 @@ CREATE TABLE [Orders] (
     [order_id] NVARCHAR(50) NOT NULL PRIMARY KEY,      -- Unique identifier (e.g. ORD-Table1-001)
     [table_code] NVARCHAR(50) NOT NULL,                -- Designated dining table (e.g. Table 1)
     [head_count] INT NOT NULL DEFAULT 2,               -- Number of guests seated at table
-    [set_meal] NVARCHAR(50) NOT NULL,                  -- Package tier: SET MEAL A, B, or C
+    [discount_count] INT NOT NULL DEFAULT 0,           -- Number of PWD / Senior Citizen guests (20% off)
+    [set_meal] NVARCHAR(50) NOT NULL,                  -- Package tier: SET MEAL A, B, C, or custom
     [items_json] NTEXT NOT NULL,                       -- JSON array of ordered meats and side dishes
     [is_addon] INT NOT NULL DEFAULT 0,                 -- 0 = Initial starter meal, 1 = Refill add-on
     [status] NVARCHAR(50) NOT NULL DEFAULT 'PREPARING',-- Lifecycle: PREPARING, READY_FOR_PICKUP, SERVED, CHECKED_OUT
@@ -29,7 +30,9 @@ CREATE TABLE [TableSessions] (
     [timer_started] INT NOT NULL DEFAULT 0,            -- 0 = Waiting for food delivery, 1 = Active countdown
     [start_time] BIGINT NOT NULL DEFAULT 0,            -- Timestamp when first starter dish was served
     [expiry_time] BIGINT NOT NULL DEFAULT 0,           -- Timestamp when 60-minute session concludes
-    [extension_fee] INT NOT NULL DEFAULT 0             -- Accumulated time extension charges (+₱100, +₱180, +₱300)
+    [extension_fee] INT NOT NULL DEFAULT 0,            -- Accumulated time extension charges (+₱100, +₱180, +₱300)
+    [is_paused] INT NOT NULL DEFAULT 0,                -- 0 = Active/Waiting, 1 = Paused (accident/hold)
+    [paused_remaining_ms] BIGINT NOT NULL DEFAULT 0    -- Preserved remaining milliseconds when paused
 );
 GO
 

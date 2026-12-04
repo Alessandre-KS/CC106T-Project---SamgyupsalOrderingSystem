@@ -75,6 +75,7 @@ public class StaffActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        RestaurantConfigManager.getInstance().init(getApplicationContext());
         
         // ENABLE MODERN EDGE-TO-EDGE DISPLAY
         EdgeToEdge.enable(this);
@@ -125,10 +126,12 @@ public class StaffActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         
-        // SYNC ORDERS, TIMERS, AND REQUESTS FROM BACKEND SERVER
-        BackendSyncManager.getInstance().syncOrders(() -> {
-            BackendSyncManager.getInstance().syncAllTimers(() -> {
-                BackendSyncManager.getInstance().syncRequests(this::refreshOrders);
+        // SYNC ORDERS, TIMERS, MENU CONFIG, AND REQUESTS FROM BACKEND SERVER
+        BackendSyncManager.getInstance().syncMenuConfig(() -> {
+            BackendSyncManager.getInstance().syncOrders(() -> {
+                BackendSyncManager.getInstance().syncAllTimers(() -> {
+                    BackendSyncManager.getInstance().syncRequests(this::refreshOrders);
+                });
             });
         });
         
@@ -330,7 +333,7 @@ public class StaffActivity extends AppCompatActivity {
         TextView tvTitle = new TextView(this);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         tvTitle.setLayoutParams(titleParams);
-        tvTitle.setText(order.getTableDisplay() + " • " + order.getSetMeal());
+        tvTitle.setText(order.getRichTableDisplay() + " • " + order.getSetMeal());
         tvTitle.setTextColor(getColor(R.color.secondary));
         tvTitle.setTextSize(16);
         tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -343,6 +346,16 @@ public class StaffActivity extends AppCompatActivity {
         tvBadge.setTextSize(11);
         header.addView(tvBadge);
         content.addView(header);
+
+        if (order.getDiscountCount() > 0) {
+            TextView tvPriority = new TextView(this);
+            tvPriority.setText("♿ Priority Assistance: " + order.getDiscountCount() + " PWD / Senior Guest");
+            tvPriority.setTextColor(getColor(R.color.role_staff));
+            tvPriority.setTextSize(12);
+            tvPriority.setTypeface(null, android.graphics.Typeface.BOLD);
+            tvPriority.setPadding(0, (int) (4 * getResources().getDisplayMetrics().density), 0, 0);
+            content.addView(tvPriority);
+        }
 
         // ITEMIZED FOOD ITEMS LIST
         TextView tvItems = new TextView(this);
@@ -429,7 +442,7 @@ public class StaffActivity extends AppCompatActivity {
         TextView tvTitle = new TextView(this);
         LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         tvTitle.setLayoutParams(titleParams);
-        tvTitle.setText(order.getTableDisplay() + " • " + order.getSetMeal());
+        tvTitle.setText(order.getRichTableDisplay() + " • " + order.getSetMeal());
         tvTitle.setTextColor(getColor(R.color.secondary));
         tvTitle.setTextSize(16);
         tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -442,6 +455,16 @@ public class StaffActivity extends AppCompatActivity {
         tvStatus.setTextSize(11);
         header.addView(tvStatus);
         content.addView(header);
+
+        if (order.getDiscountCount() > 0) {
+            TextView tvPriority = new TextView(this);
+            tvPriority.setText("♿ Priority Assistance & 20% Discount ID Check (" + order.getDiscountCount() + " PWD/Sr)");
+            tvPriority.setTextColor(getColor(R.color.role_staff));
+            tvPriority.setTextSize(12);
+            tvPriority.setTypeface(null, android.graphics.Typeface.BOLD);
+            tvPriority.setPadding(0, (int) (4 * getResources().getDisplayMetrics().density), 0, 0);
+            content.addView(tvPriority);
+        }
 
         // ITEMIZED FOOD ITEMS LIST
         TextView tvItems = new TextView(this);
@@ -552,24 +575,7 @@ public class StaffActivity extends AppCompatActivity {
                 btnConfirmCheckout.setTextColor(getColor(R.color.white));
                 btnConfirmCheckout.setTextSize(11);
                 btnConfirmCheckout.setCornerRadius((int) (6 * getResources().getDisplayMetrics().density));
-                btnConfirmCheckout.setOnClickListener(v -> {
-                    new AlertDialog.Builder(this)
-                            .setTitle("Confirm Checkout for " + req.getTableCode())
-                            .setMessage("Confirm customer payment and checkout for " + req.getTableCode() + "?\n\nTotal Bill: ₱"
-                                    + String.format(java.util.Locale.US, "%,d", req.getTotalBill())
-                                    + "\n\nThis will stop the timer and officially complete the table's dining session.")
-                            .setPositiveButton("Confirm Paid & Checkout", (d, w) -> {
-                                OrderRepository.getInstance().checkoutTable(req.getTableCode());
-                                TableTimerManager.getInstance().checkoutTable(req.getTableCode());
-                                BackendSyncManager.getInstance().checkoutTableOnBackend(req.getTableCode(), null);
-                                BackendSyncManager.getInstance().dismissRequest(req.getId(), null);
-                                ServiceRequestManager.getInstance().dismissRequest(req.getId());
-                                populateFloorStation();
-                                Toast.makeText(this, req.getTableCode() + " checkout confirmed! Payment settled.", Toast.LENGTH_SHORT).show();
-                            })
-                            .setNegativeButton("Cancel", null)
-                            .show();
-                });
+                btnConfirmCheckout.setOnClickListener(v -> showVerifiedCheckoutDialog(req.getTableCode(), req.getId()));
                 content.addView(btnConfirmCheckout);
             } 
             // GENERAL ASSISTANCE ACTION BUTTON
@@ -637,9 +643,11 @@ public class StaffActivity extends AppCompatActivity {
             }
 
             boolean isStarted = TableTimerManager.getInstance().isTimerStarted(table);
+            boolean isPaused = TableTimerManager.getInstance().isTimerPaused(table);
             boolean isExpired = TableTimerManager.getInstance().isExpired(table);
             long remaining = TableTimerManager.getInstance().getRemainingMillis(table);
             String timeStr = TableTimerManager.getInstance().getFormattedRemainingTime(table);
+            String tableDisplayName = RestaurantConfigManager.getInstance().getTableDisplayName(table);
 
             MaterialCardView card = new MaterialCardView(this);
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
@@ -652,7 +660,9 @@ public class StaffActivity extends AppCompatActivity {
 
             // SET BORDER STROKE COLOR ACCORDING TO TIMER WARNING LEVEL
             int strokeColor;
-            if (isExpired) {
+            if (isPaused) {
+                strokeColor = getColor(R.color.status_pending);
+            } else if (isExpired) {
                 strokeColor = getColor(R.color.primary);
             } else if (remaining <= 10 * 60 * 1000L && isStarted) {
                 strokeColor = getColor(R.color.primary);
@@ -676,7 +686,7 @@ public class StaffActivity extends AppCompatActivity {
 
             int extFee = TableTimerManager.getInstance().getExtensionFee(table);
             TextView tvTitle = new TextView(this);
-            tvTitle.setText(table + (setInfo.isEmpty() ? "" : " • " + setInfo) + (extFee > 0 ? " (Extra: +₱" + extFee + ")" : ""));
+            tvTitle.setText(tableDisplayName + (setInfo.isEmpty() ? "" : " • " + setInfo) + (extFee > 0 ? " (Extra: +₱" + extFee + ")" : ""));
             tvTitle.setTextColor(getColor(R.color.secondary));
             tvTitle.setTextSize(14);
             tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -686,6 +696,10 @@ public class StaffActivity extends AppCompatActivity {
             if (!isStarted) {
                 tvTimerStatus.setText("⏳ Waiting for initial delivery (60:00 limit)");
                 tvTimerStatus.setTextColor(getColor(R.color.text_muted));
+            } else if (isPaused) {
+                tvTimerStatus.setText("⏸️ PAUSED (Accident / Hold) • " + timeStr + " frozen");
+                tvTimerStatus.setTextColor(getColor(R.color.status_pending));
+                tvTimerStatus.setTypeface(null, android.graphics.Typeface.BOLD);
             } else if (isExpired) {
                 tvTimerStatus.setText("⏰ 00:00 EXPIRED • Dining time exceeded");
                 tvTimerStatus.setTextColor(getColor(R.color.primary));
@@ -703,32 +717,70 @@ public class StaffActivity extends AppCompatActivity {
             textCol.addView(tvTimerStatus);
             content.addView(textCol);
 
+            // ACTION STACK: PAUSE / RESUME (IF STARTED) + QUICK CHECKOUT
+            LinearLayout btnCol = new LinearLayout(this);
+            btnCol.setOrientation(LinearLayout.VERTICAL);
+            btnCol.setGravity(android.view.Gravity.END);
+
+            if (isStarted && !isExpired) {
+                MaterialButton btnPauseResume = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
+                btnPauseResume.setText(isPaused ? "Resume" : "Pause");
+                btnPauseResume.setAllCaps(false);
+                btnPauseResume.setTextSize(11);
+                btnPauseResume.setInsetTop(0);
+                btnPauseResume.setInsetBottom(0);
+                btnPauseResume.setCornerRadius((int) (6 * getResources().getDisplayMetrics().density));
+                LinearLayout.LayoutParams prParams = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, (int) (32 * getResources().getDisplayMetrics().density));
+                prParams.bottomMargin = (int) (4 * getResources().getDisplayMetrics().density);
+                btnPauseResume.setLayoutParams(prParams);
+
+                if (isPaused) {
+                    btnPauseResume.setBackgroundColor(getColor(R.color.status_ready));
+                    btnPauseResume.setTextColor(getColor(R.color.white));
+                    btnPauseResume.setStrokeWidth(0);
+                    btnPauseResume.setOnClickListener(v -> {
+                        TableTimerManager.getInstance().resumeTimer(table);
+                        BackendSyncManager.getInstance().resumeTimer(table, null);
+                        populateTableTimers();
+                        Toast.makeText(this, tableDisplayName + " timer resumed!", Toast.LENGTH_SHORT).show();
+                    });
+                } else {
+                    btnPauseResume.setStrokeColor(android.content.res.ColorStateList.valueOf(getColor(R.color.status_pending)));
+                    btnPauseResume.setTextColor(getColor(R.color.status_pending));
+                    btnPauseResume.setOnClickListener(v -> {
+                        new AlertDialog.Builder(this)
+                                .setTitle("Pause Timer • " + tableDisplayName)
+                                .setMessage("Pause the dining countdown timer for " + tableDisplayName + " due to an accident or table issue?\n\nTime remaining (" + timeStr + ") will be frozen until resumed.")
+                                .setPositiveButton("Pause Timer", (d, w) -> {
+                                    TableTimerManager.getInstance().pauseTimer(table);
+                                    BackendSyncManager.getInstance().pauseTimer(table, null);
+                                    populateTableTimers();
+                                    Toast.makeText(this, tableDisplayName + " timer paused at " + timeStr, Toast.LENGTH_SHORT).show();
+                                })
+                                .setNegativeButton("Cancel", null)
+                                .show();
+                    });
+                }
+                btnCol.addView(btnPauseResume);
+            }
+
             // QUICK CHECKOUT BUTTON FOR FLOOR STAFF
             MaterialButton btnCheckoutQuick = new MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
             btnCheckoutQuick.setText("Checkout");
             btnCheckoutQuick.setAllCaps(false);
             btnCheckoutQuick.setTextSize(11);
+            btnCheckoutQuick.setInsetTop(0);
+            btnCheckoutQuick.setInsetBottom(0);
             btnCheckoutQuick.setStrokeColor(android.content.res.ColorStateList.valueOf(getColor(R.color.primary)));
             btnCheckoutQuick.setTextColor(getColor(R.color.primary));
             btnCheckoutQuick.setCornerRadius((int) (6 * getResources().getDisplayMetrics().density));
             LinearLayout.LayoutParams coParams = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, (int) (36 * getResources().getDisplayMetrics().density));
+                    LinearLayout.LayoutParams.WRAP_CONTENT, (int) (32 * getResources().getDisplayMetrics().density));
             btnCheckoutQuick.setLayoutParams(coParams);
-            btnCheckoutQuick.setOnClickListener(v -> {
-                new AlertDialog.Builder(this)
-                        .setTitle("Checkout " + table)
-                        .setMessage("Officially checkout " + table + " and free the table?")
-                        .setPositiveButton("Confirm Checkout", (d, w) -> {
-                            OrderRepository.getInstance().checkoutTable(table);
-                            TableTimerManager.getInstance().checkoutTable(table);
-                            BackendSyncManager.getInstance().checkoutTableOnBackend(table, null);
-                            populateFloorStation();
-                            Toast.makeText(this, table + " officially checked out! Table is now free.", Toast.LENGTH_SHORT).show();
-                        })
-                        .setNegativeButton("Cancel", null)
-                        .show();
-            });
-            content.addView(btnCheckoutQuick);
+            btnCheckoutQuick.setOnClickListener(v -> showVerifiedCheckoutDialog(table, null));
+            btnCol.addView(btnCheckoutQuick);
+            content.addView(btnCol);
 
             card.addView(content);
             containerTableTimers.addView(card);
@@ -741,11 +793,15 @@ public class StaffActivity extends AppCompatActivity {
 
     // TO SHOW TABLE SELECTION DIALOG FOR STAFF-INITIATED TIME EXTENSIONS
     private void showStaffExtendTimeDialog() {
-        String[] tables = new String[] { "Table 1", "Table 2", "Table 3", "Table 4", "Table 5" };
+        List<RestaurantConfigManager.TableConfig> cfgs = RestaurantConfigManager.getInstance().getTableConfigs();
+        String[] labels = new String[cfgs.size()];
+        for (int i = 0; i < cfgs.size(); i++) {
+            labels[i] = cfgs.get(i).tableCode + " (" + cfgs.get(i).zone + ")";
+        }
         new AlertDialog.Builder(this)
                 .setTitle("Select Table to Extend")
-                .setItems(tables, (dialog, tableIdx) -> {
-                    String selectedTable = tables[tableIdx];
+                .setItems(labels, (dialog, tableIdx) -> {
+                    String selectedTable = cfgs.get(tableIdx).tableCode;
                     showStaffDurationDialog(selectedTable);
                 })
                 .setNegativeButton("Cancel", null)
@@ -786,26 +842,110 @@ public class StaffActivity extends AppCompatActivity {
 
     // TO SHOW TABLE SELECTION DIALOG FOR STAFF-INITIATED DIRECT CHECKOUT
     private void showStaffCheckoutDialog() {
-        String[] tables = new String[] { "Table 1", "Table 2", "Table 3", "Table 4", "Table 5" };
+        List<RestaurantConfigManager.TableConfig> cfgs = RestaurantConfigManager.getInstance().getTableConfigs();
+        String[] labels = new String[cfgs.size()];
+        for (int i = 0; i < cfgs.size(); i++) {
+            labels[i] = cfgs.get(i).tableCode + " (" + cfgs.get(i).zone + ")";
+        }
         new AlertDialog.Builder(this)
                 .setTitle("Select Table to Checkout")
-                .setItems(tables, (dialog, tableIdx) -> {
-                    String selectedTable = tables[tableIdx];
-                    new AlertDialog.Builder(this)
-                            .setTitle("Checkout " + selectedTable)
-                            .setMessage("Are you sure you want to officially checkout " + selectedTable + "?\n\nThis will stop the dining timer, mark orders as checked out, and free the table for new customers.")
-                            .setPositiveButton("Confirm Checkout", (d, w) -> {
-                                OrderRepository.getInstance().checkoutTable(selectedTable);
-                                TableTimerManager.getInstance().checkoutTable(selectedTable);
-                                BackendSyncManager.getInstance().checkoutTableOnBackend(selectedTable, null);
-                                refreshOrders();
-                                Toast.makeText(this, selectedTable + " officially checked out! Table is now free.", Toast.LENGTH_SHORT).show();
-                            })
-                            .setNegativeButton("Cancel", null)
-                            .show();
+                .setItems(labels, (dialog, tableIdx) -> {
+                    String selectedTable = cfgs.get(tableIdx).tableCode;
+                    showVerifiedCheckoutDialog(selectedTable, null);
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
+    }
+
+    // TO VERIFY PHYSICAL PWD/SENIOR IDS AND PREVENT DISCOUNT FRAUD BEFORE FINALIZING CHECKOUT
+    private void showVerifiedCheckoutDialog(String tableCode, String requestId) {
+        String displayName = RestaurantConfigManager.getInstance().getTableDisplayName(tableCode);
+        BacksiteOrder initOrder = OrderRepository.getInstance().getActiveInitialOrder(tableCode);
+
+        if (initOrder != null && initOrder.getDiscountCount() > 0) {
+            int claimed = initOrder.getDiscountCount();
+            int headCount = initOrder.getHeadCount();
+            int price = RestaurantConfigManager.getInstance().getSetPricePerPax(initOrder.getSetMeal());
+            int extFee = TableTimerManager.getInstance().getExtensionFee(tableCode);
+            int discountedBill = RestaurantConfigManager.calculateFinalBill(headCount, claimed, price, extFee);
+            int fullBill = RestaurantConfigManager.calculateFinalBill(headCount, 0, price, extFee);
+
+            String fmtDisc = String.format(java.util.Locale.US, "%,d", discountedBill);
+            String fmtFull = String.format(java.util.Locale.US, "%,d", fullBill);
+
+            String msg = "Customer declared " + claimed + " of " + headCount + " Pax as PWD / Senior Citizen.\n\n"
+                    + "• Verified Discounted Total: ₱" + fmtDisc + "\n"
+                    + "• Full Regular Total (No Valid ID): ₱" + fmtFull + "\n\n"
+                    + "Please inspect physical OSCA / PWD ID card(s) before confirming checkout.";
+
+            new AlertDialog.Builder(this)
+                    .setTitle("Verify PWD / Senior ID • " + displayName)
+                    .setMessage(msg)
+                    .setPositiveButton("Approve IDs (₱" + fmtDisc + ")", (d, w) ->
+                            finalizeStaffCheckout(tableCode, requestId, claimed, discountedBill, false))
+                    .setNeutralButton("Reject / Adjust ID", (d, w) -> {
+                        String[] options = new String[claimed + 1];
+                        options[0] = "0 Valid IDs (Reject All) • Charge Full ₱" + fmtFull;
+                        for (int k = 1; k <= claimed; k++) {
+                            int billK = RestaurantConfigManager.calculateFinalBill(headCount, k, price, extFee);
+                            options[k] = k + (k == 1 ? " Valid ID" : " Valid IDs") + " • Charge ₱"
+                                    + String.format(java.util.Locale.US, "%,d", billK);
+                        }
+                        new AlertDialog.Builder(this)
+                                .setTitle("Select Verified Valid IDs • " + displayName)
+                                .setItems(options, (d2, verifiedCount) -> {
+                                    int verifiedBill = RestaurantConfigManager.calculateFinalBill(
+                                            headCount, verifiedCount, price, extFee);
+                                    finalizeStaffCheckout(tableCode, requestId, verifiedCount, verifiedBill, true);
+                                })
+                                .setNegativeButton("Back", null)
+                                .show();
+                    })
+                    .setNegativeButton("Cancel", null)
+                    .show();
+            return;
+        }
+
+        // NO DISCOUNT CLAIMED: STANDARD CHECKOUT CONFIRMATION
+        int computedBill = 0;
+        if (initOrder != null) {
+            int price = RestaurantConfigManager.getInstance().getSetPricePerPax(initOrder.getSetMeal());
+            int extFee = TableTimerManager.getInstance().getExtensionFee(tableCode);
+            computedBill = RestaurantConfigManager.calculateFinalBill(initOrder.getHeadCount(), 0, price, extFee);
+        }
+        final int finalBill = computedBill;
+        String billNote = finalBill > 0
+                ? "\n\nTotal Bill: ₱" + String.format(java.util.Locale.US, "%,d", finalBill)
+                : "";
+
+        new AlertDialog.Builder(this)
+                .setTitle("Checkout " + displayName)
+                .setMessage("Confirm payment and officially checkout " + displayName + "?" + billNote
+                        + "\n\nThis will stop the dining timer and free the table for new customers.")
+                .setPositiveButton("Confirm Paid & Checkout", (d, w) ->
+                        finalizeStaffCheckout(tableCode, requestId, -1, finalBill, false))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    // TO COMMIT CHECKOUT LOCALLY AND TO FIRESTORE WITH VERIFIED DISCOUNT COUNT
+    private void finalizeStaffCheckout(String tableCode, String requestId, int verifiedDiscountCount, int finalBill, boolean wasAdjusted) {
+        if (verifiedDiscountCount >= 0) {
+            OrderRepository.getInstance().setTableDiscountCount(tableCode, verifiedDiscountCount);
+        }
+        OrderRepository.getInstance().checkoutTable(tableCode);
+        TableTimerManager.getInstance().checkoutTable(tableCode);
+        BackendSyncManager.getInstance().checkoutTableOnBackend(tableCode, verifiedDiscountCount, null);
+        if (requestId != null) {
+            BackendSyncManager.getInstance().dismissRequest(requestId, null);
+            ServiceRequestManager.getInstance().dismissRequest(requestId);
+        }
+        refreshOrders();
+
+        String displayName = RestaurantConfigManager.getInstance().getTableDisplayName(tableCode);
+        String billText = finalBill > 0 ? " (Final Bill: ₱" + String.format(java.util.Locale.US, "%,d", finalBill) + ")" : "";
+        String prefix = wasAdjusted ? "Discount adjusted (" + verifiedDiscountCount + " valid ID). " : "";
+        Toast.makeText(this, prefix + displayName + " checked out!" + billText, Toast.LENGTH_LONG).show();
     }
 
     // ==============================================================================
