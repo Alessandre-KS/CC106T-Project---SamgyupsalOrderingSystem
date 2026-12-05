@@ -12,10 +12,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 // -------------------------------------------------------------
 // Database Connection (MySQL or SQLite fallback)
 // -------------------------------------------------------------
-$host = 'localhost';
-$dbname = 'samgyup_db';
-$username = 'root';
-$password = '';
+$host = getenv('DB_HOST') ?: 'localhost';
+$dbname = getenv('DB_NAME') ?: 'samgyup_db';
+$username = getenv('DB_USER') ?: 'root';
+$password = getenv('DB_PASS') ?: '';
 
 try {
     if (!empty($password) || ($username !== 'root' && !empty($username))) {
@@ -134,7 +134,7 @@ if ($path === '' || $path === '/api' || $path === '/api/database/info' || $actio
 // -------------------------------------------------------------
 // Protects orders, timers, and database operations from public spam / unauthorized access.
 // Root health checks (/api and /api/database/info) remain accessible above for browser verification.
-define('API_SECRET_KEY', 'samgyup-cc106-secure-token-2026');
+define('API_SECRET_KEY', getenv('API_SECRET_KEY') ?: 'CHANGE_ME_SET_ENV_API_SECRET_KEY');
 
 $clientKey = $_SERVER['HTTP_X_API_KEY'] ?? $_SERVER['HTTP_X_API_TOKEN'] ?? $_GET['api_key'] ?? '';
 if ($clientKey !== API_SECRET_KEY) {

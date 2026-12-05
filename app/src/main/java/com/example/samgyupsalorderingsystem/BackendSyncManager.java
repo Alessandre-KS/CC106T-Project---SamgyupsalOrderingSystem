@@ -21,12 +21,15 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Manages real-time cloud synchronization with Firebase Cloud Firestore.
@@ -58,6 +61,7 @@ public class BackendSyncManager {
     // ==============================================================================
     private static BackendSyncManager instance;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Set<String> pendingOrderIds = Collections.newSetFromMap(new ConcurrentHashMap<>());
 
     private BackendSyncManager() {}
 
@@ -284,8 +288,13 @@ public class BackendSyncManager {
         data.put("status", "PREPARING");
         data.put("createdAt", System.currentTimeMillis());
 
+        final String pendingKey = order.getOrderId() != null
+                ? order.getOrderId().trim().toUpperCase(Locale.US) : "";
+        if (!pendingKey.isEmpty()) pendingOrderIds.add(pendingKey);
+
         db.collection(COL_ORDERS).document(order.getOrderId()).set(data)
                 .addOnCompleteListener(task -> {
+                    if (!pendingKey.isEmpty()) pendingOrderIds.remove(pendingKey);
                     if (!task.isSuccessful()) {
                         Log.w(TAG, "sendOrder failed: " + task.getException());
                     } else if (!order.isAddon() && order.getTableCode() != null && !order.getTableCode().trim().isEmpty()) {
@@ -355,10 +364,11 @@ public class BackendSyncManager {
                         }
                     }
 
-                    // Remove local orders no longer on server (e.g. after Admin reset)
+                    // Remove local orders no longer on server (preserving in-flight creates)
                     List<String> toRemove = new ArrayList<>();
                     for (BacksiteOrder local : OrderRepository.getInstance().getAllOrders()) {
-                        if (!serverIds.contains(local.getOrderId().toUpperCase(Locale.US))) {
+                        String localKey = local.getOrderId().toUpperCase(Locale.US);
+                        if (!serverIds.contains(localKey) && !pendingOrderIds.contains(localKey)) {
                             toRemove.add(local.getOrderId());
                         }
                     }
@@ -410,26 +420,47 @@ public class BackendSyncManager {
 
                     db.collection(COL_ORDERS).document(orderId).update("status", "SERVED")
                             .addOnCompleteListener(updTask -> {
-                                if (!isAddon && tableCode != null && !tableCode.trim().isEmpty()) {
-                                    long now = System.currentTimeMillis();
+                                if (tableCode != null && !tableCode.trim().isEmpty()) {
                                     String docId = tableDocId(tableCode);
-                                    Map<String, Object> session = new HashMap<>();
-                                    session.put("tableCode", docId);
-                                    session.put("timerStarted", true);
-                                    session.put("startTime", now);
-                                    session.put("expiryTime", now + TableTimerManager.ONE_HOUR_MILLIS);
-                                    session.put("isCheckedOut", false);
-                                    session.put("isPaused", false);
-                                    session.put("pausedRemainingMs", 0L);
-
-                                    db.collection(COL_TABLE_SESSIONS).document(docId).set(session)
-                                            .addOnCompleteListener(t -> postComplete(onComplete));
+                                    db.collection(COL_TABLE_SESSIONS).document(docId).get()
+                                            .addOnSuccessListener(sessDoc -> {
+                                                boolean alreadyRunning = sessDoc.exists()
+                                                        && getBoolValue(sessDoc, "timerStarted", false)
+                                                        && !getBoolValue(sessDoc, "isCheckedOut", false);
+                                                if (!alreadyRunning) {
+                                                    startFreshTableSession(db, docId, onComplete);
+                                                } else {
+                                                    postComplete(onComplete);
+                                                }
+                                            })
+                                            .addOnFailureListener(e -> {
+                                                if (!isAddon) {
+                                                    startFreshTableSession(db, docId, onComplete);
+                                                } else {
+                                                    postComplete(onComplete);
+                                                }
+                                            });
                                 } else {
                                     postComplete(onComplete);
                                 }
                             });
                 })
                 .addOnFailureListener(e -> postComplete(onComplete));
+    }
+
+    private void startFreshTableSession(FirebaseFirestore db, String docId, Runnable onComplete) {
+        long now = System.currentTimeMillis();
+        Map<String, Object> session = new HashMap<>();
+        session.put("tableCode", docId);
+        session.put("timerStarted", true);
+        session.put("startTime", now);
+        session.put("expiryTime", now + TableTimerManager.ONE_HOUR_MILLIS);
+        session.put("isCheckedOut", false);
+        session.put("isPaused", false);
+        session.put("pausedRemainingMs", 0L);
+
+        db.collection(COL_TABLE_SESSIONS).document(docId).set(session)
+                .addOnCompleteListener(t -> postComplete(onComplete));
     }
 
     // ==============================================================================
@@ -716,7 +747,8 @@ public class BackendSyncManager {
         }
 
         long now = System.currentTimeMillis();
-        String id = "REQ-" + (now % 100000L);
+        String id = "REQ-" + now + "-" + UUID.randomUUID().toString()
+                .replace("-", "").substring(0, 6).toUpperCase(Locale.US);
         Map<String, Object> req = new HashMap<>();
         req.put("id", id);
         req.put("tableCode", tableCode != null ? tableCode : "Table 1");

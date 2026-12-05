@@ -67,13 +67,18 @@ public class OrderRepository {
     }
 
     public synchronized BacksiteOrder createOrder(String tableCode, int headCount, String setMeal, List<String> items, boolean isAddon, int discountCount) {
-        // CLEAN TABLE CODE TO ALPHANUMERIC STRING FOR ORDER ID PREFIX
+        // CLEAN TABLE CODE TO ALPHANUMERIC STRING FOR ORDER ID PREFIX (CAPPED TO FIT FIRESTORE 64-CHAR LIMIT)
         String cleanTable = (tableCode != null && !tableCode.trim().isEmpty())
                 ? tableCode.replaceAll("[^a-zA-Z0-9]", "")
                 : "T1";
+        if (cleanTable.isEmpty()) cleanTable = "T1";
+        if (cleanTable.length() > 20) cleanTable = cleanTable.substring(0, 20);
 
-        // GENERATE UNIQUE FORMATTED ORDER ID (e.g. "ORD-Table1-001")
-        String orderId = String.format(java.util.Locale.US, "ORD-%s-%03d", cleanTable, orderCounter.getAndIncrement());
+        // GENERATE GLOBALLY UNIQUE ORDER ID SO NEW GUESTS NEVER COLLIDE WITH CHECKED-OUT FIRESTORE HISTORY
+        String uniqueToken = java.util.UUID.randomUUID().toString()
+                .replace("-", "").substring(0, 8).toUpperCase(java.util.Locale.US);
+        String orderId = String.format(java.util.Locale.US, "ORD-%s-%s-%03d",
+                cleanTable, uniqueToken, orderCounter.getAndIncrement());
 
         // CREATE NEW ORDER OBJECT AND STORE IN REPOSITORY
         BacksiteOrder order = new BacksiteOrder(orderId, tableCode, headCount, setMeal, new ArrayList<>(items), isAddon, discountCount);

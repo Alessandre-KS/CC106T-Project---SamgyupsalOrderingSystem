@@ -478,24 +478,25 @@ public class StaffActivity extends AppCompatActivity {
 
         // "SERVE TO TABLE" / "SERVE & START TIMER" ACTION BUTTON
         MaterialButton btnDeliver = new MaterialButton(this);
-        boolean isInitial = !order.isAddon();
-        btnDeliver.setText(isInitial ? "Serve & Start Timer" : "Serve to Table");
+        boolean timerAlreadyRunning = TableTimerManager.getInstance().isTimerStarted(order.getTableCode())
+                && !TableTimerManager.getInstance().isTableCheckedOut(order.getTableCode());
+        boolean shouldStartTimer = !timerAlreadyRunning;
+        btnDeliver.setText(shouldStartTimer ? "Serve & Start Timer" : "Serve to Table");
         btnDeliver.setAllCaps(false);
         btnDeliver.setTypeface(null, android.graphics.Typeface.BOLD);
-        btnDeliver.setBackgroundColor(getColor(isInitial ? R.color.status_ready : R.color.primary));
+        btnDeliver.setBackgroundColor(getColor(shouldStartTimer ? R.color.status_ready : R.color.primary));
         btnDeliver.setTextColor(getColor(R.color.white));
         btnDeliver.setCornerRadius((int) (8 * getResources().getDisplayMetrics().density));
         btnDeliver.setOnClickListener(v -> {
             order.markServed();
             BackendSyncManager.getInstance().markOrderDelivered(order.getOrderId(), null);
-            if (isInitial) {
-                // START 1-HOUR DINING TIMER UPON FIRST STARTER MEAL DELIVERY
-                // The 60-minute dining timer begins only when food reaches the table, ensuring guests receive their full dining time
+            if (shouldStartTimer) {
+                // START 1-HOUR DINING TIMER UPON FIRST MEAT DELIVERY (IF NOT ALREADY RUNNING)
                 TableTimerManager.getInstance().startTimer(order.getTableCode());
                 Toast.makeText(this, order.getTableCode() + " delivered! 1-hour dining timer officially started ⏱️", Toast.LENGTH_SHORT).show();
             } else {
-                // Refill add-on orders are served without altering or resetting the active table timer
-                Toast.makeText(this, "Add-on order delivered to " + order.getTableCode() + "!", Toast.LENGTH_SHORT).show();
+                // Subsequent deliveries keep the existing active table timer running undisturbed
+                Toast.makeText(this, "Order delivered to " + order.getTableCode() + "!", Toast.LENGTH_SHORT).show();
             }
             refreshOrders();
         });

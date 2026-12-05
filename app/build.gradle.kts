@@ -49,3 +49,19 @@ dependencies {
     androidTestImplementation(libs.ext.junit)
     androidTestImplementation(libs.espresso.core)
 }
+
+val copyNamedDebugApk = tasks.register("copyNamedDebugApk") {
+    val sourceApk = layout.buildDirectory.file("outputs/apk/debug/app-debug.apk")
+    val targetApk = layout.buildDirectory.file(
+        "outputs/apk/debug/SamgyupsalOrderingSystem-v${android.defaultConfig.versionName}.apk"
+    )
+    inputs.file(sourceApk)
+    outputs.file(targetApk)
+    doLast {
+        sourceApk.get().asFile.copyTo(targetApk.get().asFile, overwrite = true)
+    }
+}
+
+tasks.matching { it.name == "assembleDebug" }.configureEach {
+    finalizedBy(copyNamedDebugApk)
+}

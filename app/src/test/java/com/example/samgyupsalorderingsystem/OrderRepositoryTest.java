@@ -33,7 +33,10 @@ public class OrderRepositoryTest {
                 Arrays.asList("2x Plain Pork Belly", "1x Cheese Dip"), false);
 
         assertNotNull(order);
-        assertEquals("ORD-Table1-001", order.getOrderId());
+        String orderId = order.getOrderId();
+        assertTrue(orderId.startsWith("ORD-Table1-"));
+        assertTrue(orderId.endsWith("-001"));
+        assertTrue("OrderId must fit Firestore 64-char limit", orderId.length() <= 64);
         assertEquals("Table 1", order.getTableCode());
         assertEquals(4, order.getHeadCount());
         assertFalse(order.isAddon());
@@ -41,14 +44,14 @@ public class OrderRepositoryTest {
         // Chef station sees 1 preparing order
         List<BacksiteOrder> preparing = repo.getPreparingOrders();
         assertEquals(1, preparing.size());
-        assertEquals("ORD-Table1-001", preparing.get(0).getOrderId());
+        assertEquals(orderId, preparing.get(0).getOrderId());
 
         // Chef marks ready for pickup
         order.markReady();
         assertEquals(0, repo.getPreparingOrders().size());
         List<BacksiteOrder> ready = repo.getReadyOrders();
         assertEquals(1, ready.size());
-        assertEquals("ORD-Table1-001", ready.get(0).getOrderId());
+        assertEquals(orderId, ready.get(0).getOrderId());
 
         // Floor staff delivers to table
         order.markServed();
@@ -58,7 +61,7 @@ public class OrderRepositoryTest {
 
     @Test
     public void testClearAllDatabaseWipe() {
-        repo.createOrder("Table 1", 2, "SET MEAL A", Arrays.asList("1x Plain Pork"), false);
+        BacksiteOrder firstOrder = repo.createOrder("Table 1", 2, "SET MEAL A", Arrays.asList("1x Plain Pork"), false);
         repo.createOrder("Table 2", 4, "SET MEAL C", Arrays.asList("2x Beef Bulgogi"), false);
         assertEquals(2, repo.getAllOrders().size());
 
@@ -67,9 +70,11 @@ public class OrderRepositoryTest {
         assertEquals(0, repo.getAllOrders().size());
         assertEquals(0, repo.getPreparingOrders().size());
 
-        // Next created order starts at ORD-Table1-001 again
+        // Next created order gets a fresh unique ID that never collides with prior checked-out Firestore orders
         BacksiteOrder freshOrder = repo.createOrder("Table 1", 2, "SET MEAL A", Arrays.asList("1x Pork"), false);
-        assertEquals("ORD-Table1-001", freshOrder.getOrderId());
+        assertTrue(freshOrder.getOrderId().startsWith("ORD-Table1-"));
+        assertTrue(freshOrder.getOrderId().endsWith("-001"));
+        assertNotEquals(firstOrder.getOrderId(), freshOrder.getOrderId());
     }
 
     @Test
